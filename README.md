@@ -102,6 +102,8 @@ docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYS
 
 `POST /api/auth/token` dùng pool riêng với `AUTH_LOGIN_BULKHEAD_THREADS=2` và `AUTH_LOGIN_BULKHEAD_QUEUE_CAPACITY=4` mặc định trên mỗi backend. Đặt hàng đợi bằng `0` để từ chối ngay khi mọi worker bận. Khi hết chỗ, API trả `503 LOGIN_BUSY` kèm `Retry-After: 1`.
 
+Circuit Breaker mở mạch sau 3 lỗi kết nối hoặc timeout DB liên tiếp khi tra tài khoản. Khi mạch mở, login trả `503 LOGIN_UNAVAILABLE` ngay. Sau `AUTH_LOGIN_BREAKER_OPEN_SECONDS` (mặc định `10`), một lượt tra thử quyết định có đóng mạch lại hay không.
+
 ### Bước 3: Tài khoản thử nghiệm (Seed Accounts)
 Sau khi nạp `seed.sql`, hệ thống có sẵn các tài khoản với mật khẩu chung là **`ByteMeDemo!2026`**:
 - **ADMIN:** `admin@byteme.example` (thêm, sửa, ngừng kinh doanh món)

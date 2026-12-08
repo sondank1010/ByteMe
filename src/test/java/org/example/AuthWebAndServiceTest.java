@@ -61,7 +61,7 @@ class AuthWebAndServiceTest {
         when(passwords.matches(eq("Secret123!"), eq("hashed-pass"))).thenReturn(true);
         when(passwords.matches(eq("WrongPass"), eq("hashed-pass"))).thenReturn(false);
 
-        realLoginService = new LoginService(repository, passwords, tokens);
+        realLoginService = new LoginService(repository::findCredentialByEmail, passwords, tokens);
         realRegisterService = new RegisterService(repository, passwords);
     }
 
@@ -199,6 +199,17 @@ class AuthWebAndServiceTest {
                 .content("""
                         {"email":"a@example.com","password":"Password123!"}
                         """);
+    }
+
+    @Test
+    void loginDatabaseUnavailableReturns503() throws Exception {
+        when(loginService.login(any())).thenThrow(new LoginStoreUnavailableException(new IllegalStateException()));
+
+        var pending = http.perform(loginRequest()).andExpect(request().asyncStarted()).andReturn();
+        http.perform(asyncDispatch(pending))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.code").value("LOGIN_UNAVAILABLE"));
     }
 
     private static LoginResult successfulLogin() {

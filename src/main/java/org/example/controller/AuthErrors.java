@@ -8,6 +8,7 @@ import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.example.service.AuthFailure;
 import org.example.service.DuplicateAccountException;
+import org.example.service.LoginStoreUnavailableException;
 import org.example.common.ApiError;
 import org.example.common.GlobalErrors;
 import org.example.platform.security.LoginRateLimiter;
@@ -42,5 +43,10 @@ public class AuthErrors {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header(HttpHeaders.RETRY_AFTER, "1").cacheControl(CacheControl.noStore())
                 .body(new ApiError(503, "LOGIN_BUSY", "Đăng nhập đang quá tải, vui lòng thử lại.", request.getRequestURI()));
+    }
+
+    @ExceptionHandler(LoginStoreUnavailableException.class)
+    ResponseEntity<ApiError> loginUnavailable(HttpServletRequest request) {
+        return GlobalErrors.error(request, 503, "LOGIN_UNAVAILABLE", "Tạm thời không thể đăng nhập, vui lòng thử lại.");
     }
 }

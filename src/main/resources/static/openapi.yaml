@@ -91,7 +91,8 @@ paths:
         khi đọc body; quota email tính sau khi email/password hợp lệ về định dạng;
         request đã qua kiểm tra định dạng tiêu quota email, kể cả khi pool đầy.
         Vượt quota trả 429 LOGIN_RATE_LIMITED. Pool đầy trả 503 LOGIN_BUSY.
-        Cả hai phản hồi có Retry-After. JWT RS256 có TTL mặc định 5400 giây
+        Hai trường hợp này có Retry-After. Lỗi kết nối hoặc timeout khi tra tài khoản,
+        hoặc Circuit Breaker đang mở, trả 503 LOGIN_UNAVAILABLE. JWT RS256 có TTL mặc định 5400 giây
         (auth.ttl-seconds); chưa có refresh/logout/revocation.
       security: []
       requestBody:
@@ -117,10 +118,10 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          description: LOGIN_BUSY — pool và hàng đợi đăng nhập đều đầy.
+          description: LOGIN_BUSY khi pool đầy, hoặc LOGIN_UNAVAILABLE khi tra tài khoản không khả dụng.
           headers:
             Retry-After:
-              description: Số giây cần chờ trước khi thử lại.
+              description: Số giây cần chờ trước khi thử lại, trả cùng LOGIN_BUSY.
               schema:
                 type: integer
                 example: 1
