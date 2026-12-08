@@ -1,0 +1,17 @@
+# after | buyers=400 stock=100 threads=64 rounds=3 cpus=8
+flash-sale round 1                       ok= 100 soldOut= 300 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=100 stockLeft=0 OVERSELL=0 lostUpdate=0 sideDrift=0 | 108.9 req/s p50=298.1ms p95=1716.7ms p99=1765.4ms
+flash-sale round 2                       ok= 100 soldOut= 300 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=100 stockLeft=0 OVERSELL=0 lostUpdate=0 sideDrift=0 | 121.6 req/s p50=272.3ms p95=1351.5ms p99=1375.6ms
+flash-sale round 3                       ok= 100 soldOut= 300 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=100 stockLeft=0 OVERSELL=0 lostUpdate=0 sideDrift=0 | 120.5 req/s p50=337.5ms p95=1349.2ms p99=1398.2ms
+hot-row throughput round 1               ok= 400 soldOut=   0 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=400 stockLeft=999600 OVERSELL=0 lostUpdate=0 sideDrift=0 | 53.7 req/s p50=1139.3ms p95=1429.7ms p99=1578.8ms
+hot-row throughput round 2               ok= 400 soldOut=   0 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=400 stockLeft=999600 OVERSELL=0 lostUpdate=0 sideDrift=0 | 62.1 req/s p50=1017.8ms p95=1100.6ms p99=1122.0ms
+hot-row throughput round 3               ok= 400 soldOut=   0 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=400 stockLeft=999600 OVERSELL=0 lostUpdate=0 sideDrift=0 | 59.1 req/s p50=1031.2ms p95=1205.9ms p99=1800.0ms
+double-submit (100 giỏ x 2 request)      ok= 100 soldOut=   0 emptyCart=100 invalidTransition=  0 otherErr=  0 {} | sold=100 stockLeft=999900 OVERSELL=0 lostUpdate=0 sideDrift=0 | 119.9 req/s p50=508.5ms p95=530.3ms p99=544.1ms
+  orders tạo ra = 100 (kỳ vọng 100)
+cancel x2 + confirm đồng thời (100 đơn)  ok= 100 soldOut=   0 emptyCart=  0 invalidTransition=200 otherErr=  0 {} | sold=11 stockLeft=999989 OVERSELL=0 lostUpdate=0 sideDrift=0 | 145.9 req/s p50=248.0ms p95=977.6ms p99=1042.1ms
+  đơn CANCELLED = 89, suất được hoàn = 89 (phải bằng nhau)
+queue flash-sale round 1                 ok= 100 soldOut= 300 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=100 stockLeft=0 OVERSELL=0 lostUpdate=0 sideDrift=0 | 169.7 req/s p50=168.6ms p95=1009.9ms p99=1051.2ms
+queue hot-row throughput round 1         ok= 400 soldOut=   0 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=400 stockLeft=999600 OVERSELL=0 lostUpdate=0 sideDrift=0 | 60.5 req/s p50=925.6ms p95=1401.6ms p99=1457.1ms
+queue flash-sale round 2                 ok= 100 soldOut= 300 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=100 stockLeft=0 OVERSELL=0 lostUpdate=0 sideDrift=0 | 178.2 req/s p50=180.5ms p95=975.1ms p99=1022.0ms
+queue hot-row throughput round 2         ok= 400 soldOut=   0 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=400 stockLeft=999600 OVERSELL=0 lostUpdate=0 sideDrift=0 | 55.0 req/s p50=964.0ms p95=1922.7ms p99=1932.4ms
+queue flash-sale round 3                 ok= 100 soldOut= 300 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=100 stockLeft=0 OVERSELL=0 lostUpdate=0 sideDrift=0 | 183.5 req/s p50=160.3ms p95=967.2ms p99=976.1ms
+queue hot-row throughput round 3         ok= 400 soldOut=   0 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=400 stockLeft=999600 OVERSELL=0 lostUpdate=0 sideDrift=0 | 63.3 req/s p50=961.6ms p95=1184.7ms p99=1200.4ms

@@ -2,6 +2,7 @@ package org.example.repository;
 
 import org.example.entity.Food;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 import java.util.List;
@@ -23,4 +24,20 @@ public interface FoodRepository extends JpaRepository<Food, Long> {
 
     boolean existsByName(String name);
     boolean existsByNameAndIdNot(String name, Long id);
+
+    /**
+     * Giữ hàng nguyên tử: kiểm tra và trừ tồn kho trong cùng một câu UPDATE trên MySQL
+     * (UPDATE ... WHERE stock_quantity >= ?). Trả 0 nếu món ngừng bán hoặc không đủ hàng.
+     * Không đọc-sửa-ghi trong Java nên không có lost update và không bán quá tồn kho.
+     */
+    @Modifying(flushAutomatically = true)
+    @Query("""
+            update Food f set f.stockQuantity = f.stockQuantity - :quantity
+            where f.id = :id and f.status = 'ACTIVE' and f.stockQuantity >= :quantity""")
+    int decrementStockIfAvailable(long id, int quantity);
+
+    /** Hoàn tồn kho nguyên tử (kể cả món đã ngừng bán). Trả 0 nếu món không tồn tại. */
+    @Modifying(flushAutomatically = true)
+    @Query("update Food f set f.stockQuantity = f.stockQuantity + :quantity where f.id = :id")
+    int incrementStock(long id, int quantity);
 }

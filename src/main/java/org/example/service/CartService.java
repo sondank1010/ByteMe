@@ -34,7 +34,7 @@ public class CartService {
 
     @Transactional
     public CartDto addToCart(long userId, AddToCartRequest request) {
-        Cart cart = cartRepository.findByUserId(userId)
+        Cart cart = cartRepository.findByUserIdForUpdate(userId)
                 .orElseGet(() -> cartRepository.save(Cart.builder().userId(userId).build()));
         FoodDto food = foodService.getAvailableFood(request.foodId());
 
@@ -64,7 +64,7 @@ public class CartService {
 
     @Transactional
     public CartDto updateCartItem(long userId, Long cartItemId, UpdateCartItemRequest request) {
-        Cart cart = cartRepository.findByUserId(userId).orElseThrow(CartService::cartItemNotFound);
+        Cart cart = cartRepository.findByUserIdForUpdate(userId).orElseThrow(CartService::cartItemNotFound);
 
         CartItem cartItem = cart.getItems().stream()
                 .filter(item -> item.getId().equals(cartItemId))
@@ -78,7 +78,7 @@ public class CartService {
 
     @Transactional
     public CartDto removeCartItem(long userId, Long cartItemId) {
-        Cart cart = cartRepository.findByUserId(userId).orElseThrow(CartService::cartItemNotFound);
+        Cart cart = cartRepository.findByUserIdForUpdate(userId).orElseThrow(CartService::cartItemNotFound);
 
         boolean removed = cart.getItems().removeIf(item -> item.getId().equals(cartItemId));
         if (!removed) {
@@ -90,20 +90,23 @@ public class CartService {
     }
 
 
-    @Transactional(readOnly = true)
-    public Map<Long, Integer> getItemsForCheckout(long userId) {
+    /**
+     * Lấy món trong giỏ để checkout và khóa giỏ tới khi transaction kết thúc.
+     * Bấm "Đặt hàng" hai lần cùng lúc: request thứ hai chờ khóa rồi thấy giỏ đã được dọn,
+     * nên một giỏ chỉ thành một đơn. Thứ tự trả về là thứ tự món trong giỏ.
+     */
+    @Transactional
+    public Map<Long, Integer> lockItemsForCheckout(long userId) {
         Map<Long, Integer> items = new LinkedHashMap<>();
-        cartRepository.findByUserId(userId).ifPresent(cart ->
+        cartRepository.findByUserIdForUpdate(userId).ifPresent(cart ->
                 cart.getItems().forEach(item -> items.put(item.getFoodId(), item.getQuantity())));
         return items;
     }
 
+    /** Dọn giỏ sau checkout bằng một câu DELETE (giỏ đã bị khóa bởi lockItemsForCheckout). */
     @Transactional
     public void clearCart(long userId) {
-        cartRepository.findByUserId(userId).ifPresent(cart -> {
-            cart.getItems().clear();
-            cartRepository.saveChanges(cart);
-        });
+        cartRepository.deleteItemsOfUser(userId);
     }
 
     private CartDto toCartDto(Cart cart) {

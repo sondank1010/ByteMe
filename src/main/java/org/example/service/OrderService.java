@@ -8,6 +8,9 @@ import org.example.dto.OrderDto;
 import org.example.dto.OrderPage;
 import org.example.entity.*;
 import org.example.repository.OrderRepository;
+import org.example.service.order.OrderFactory;
+import org.example.service.order.OrderState;
+import org.example.service.order.OrderTypePolicy;
 import org.example.shared.api.Role;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,40 +34,21 @@ public class OrderService {
     private final FoodService foodService;
     private final Clock clock;
 
-    // Checkout runs atomically.
+    /**
+     * Checkout trong một transaction, thứ tự khóa cố định để không deadlock:
+     * 1) chuẩn hóa request theo loại đơn (Strategy) trước khi chạm DB;
+     * 2) khóa giỏ (FOR UPDATE) → chống double-submit;
+     * 3) giữ hàng bằng UPDATE nguyên tử theo id tăng dần → không oversell, không lost update;
+     * 4) dựng đơn (Factory) từ snapshot → lưu → dọn giỏ bằng một câu DELETE.
+     */
     @Transactional
     public OrderDto create(long customerId, CreateOrderRequest request) {
-        CreateOrderRequest input = applyOrderTypeRules(request);
-        Map<Long, Integer> cart = cartService.getItemsForCheckout(customerId);
+        CreateOrderRequest input = OrderTypePolicy.of(request.orderType()).normalize(request);
+        Map<Long, Integer> cart = cartService.lockItemsForCheckout(customerId);
         if (cart.isEmpty()) throw BusinessException.invalid("EMPTY_CART", "Giỏ hàng đang rỗng.");
 
-        Instant now = now();
-        Order order = Order.builder()
-                .userId(customerId)
-                .orderType(input.orderType())
-                .status(OrderStatus.PENDING)
-                .tableNumber(input.tableNumber())
-                .recipientName(input.recipientName())
-                .shippingPhone(input.shippingPhone())
-                .shippingAddress(input.shippingAddress())
-                .paymentMethod(input.paymentMethod())
-                .note(input.note())
-                .createdAt(now)
-                .updatedAt(now)
-                .build();
-        // Reserve stock and snapshot each item.
-        cart.forEach((foodId, quantity) -> {
-            FoodDto food = foodService.reserveStock(foodId, quantity);
-            order.getItems().add(OrderItem.builder()
-                    .order(order)
-                    .foodId(foodId)
-                    .foodName(food.name())
-                    .unitPrice(food.price())
-                    .quantity(quantity)
-                    .build());
-        });
-        Order saved = orders.save(order);
-        // Clear the cart after saving.
+        Map<Long, FoodDto> foods = foodService.reserveAll(cart);
+        Order saved = orders.save(OrderFactory.fromCart(customerId, input, cart, foods, now()));
         cartService.clearCart(customerId);
         return OrderDto.fromEntity(saved);
     }
@@ -95,10 +80,10 @@ public class OrderService {
 
     @Transactional
     public OrderDto cancel(long customerId, long orderId) {
-        Order order = orders.findById(orderId).orElseThrow(OrderService::orderNotFound);
+        Order order = orders.findForUpdate(orderId).orElseThrow(OrderService::orderNotFound);
         requireOwner(order, customerId);
-        // Customers can cancel pending orders only.
-        if (order.getStatus() != OrderStatus.PENDING) throw invalidTransition();
+        // Khách chỉ được hủy khi trạng thái hiện tại cho phép (PENDING).
+        if (!OrderState.of(order.getStatus()).cancellableByCustomer()) throw invalidTransition();
         return OrderDto.fromEntity(moveTo(order, OrderStatus.CANCELLED, customerId));
     }
 
@@ -111,70 +96,20 @@ public class OrderService {
     public OrderDto updateStatus(long employeeId, long orderId, OrderStatus next) {
         if (next == OrderStatus.PENDING)
             throw BusinessException.invalid("VALIDATION_ERROR", "Không thể chuyển đơn về PENDING.");
-        Order order = orders.findById(orderId).orElseThrow(OrderService::orderNotFound);
-        if (!canMove(order, next)) throw invalidTransition();
+        // Khóa hàng orders: hai thao tác đổi trạng thái trên cùng một đơn chạy tuần tự.
+        Order order = orders.findForUpdate(orderId).orElseThrow(OrderService::orderNotFound);
         return OrderDto.fromEntity(moveTo(order, next, employeeId));
     }
 
-    // Allowed transitions depend on order type.
-    private static boolean canMove(Order order, OrderStatus next) {
-        return switch (order.getStatus()) {
-            case PENDING -> next == OrderStatus.CONFIRMED || next == OrderStatus.CANCELLED;
-            case CONFIRMED -> next == OrderStatus.PROCESSING || next == OrderStatus.CANCELLED;
-            case PROCESSING -> next == OrderStatus.CANCELLED
-                    || (order.getOrderType() == OrderType.DINE_IN && next == OrderStatus.COMPLETED)
-                    || (order.getOrderType() == OrderType.DELIVERY && next == OrderStatus.SHIPPING);
-            case SHIPPING -> next == OrderStatus.COMPLETED;
-            case COMPLETED, CANCELLED -> false;
-        };
-    }
-
+    // State quyết định chuyển hợp lệ và metadata; ở đây chỉ còn tác dụng phụ ra ngoài (hoàn tồn kho).
     private Order moveTo(Order order, OrderStatus next, long actorId) {
-        Instant now = now();
-        if (next == OrderStatus.CANCELLED) {
-            // Restore reserved stock.
-            order.getItems().forEach(item -> foodService.releaseStock(item.getFoodId(), item.getQuantity()));
-            order.setCancelledAt(now);
+        if (!OrderState.transition(order, next, actorId, now())) throw invalidTransition();
+        if (OrderState.of(next).releasesStock()) {
+            Map<Long, Integer> reserved = new LinkedHashMap<>();
+            order.getItems().forEach(item -> reserved.merge(item.getFoodId(), item.getQuantity(), Integer::sum));
+            foodService.releaseAll(reserved);
         }
-        if (next == OrderStatus.CONFIRMED) {
-            // Record who confirmed and when.
-            order.setConfirmedBy(actorId);
-            order.setConfirmedAt(now);
-        }
-        if (next == OrderStatus.COMPLETED) order.setCompletedAt(now);
-        // JPA persists changes at commit.
-        order.setStatus(next);
-        order.setUpdatedAt(now);
         return order;
-    }
-
-    // Validate fields for each order type.
-    private static CreateOrderRequest applyOrderTypeRules(CreateOrderRequest input) {
-        String note = trimToNull(input.note());
-        if (input.orderType() == OrderType.DINE_IN) {
-            if (input.recipientName() != null || input.shippingPhone() != null || input.shippingAddress() != null
-                    || input.paymentMethod() == PaymentMethod.COD)
-                throw BusinessException.invalid("VALIDATION_ERROR", "DINE_IN không nhận thông tin giao hàng hoặc thanh toán COD.");
-            return new CreateOrderRequest(input.orderType(), required(input.tableNumber(), "tableNumber"),
-                    null, null, null, input.paymentMethod(), note);
-        }
-        if (input.tableNumber() != null || input.paymentMethod() == PaymentMethod.CASH)
-            throw BusinessException.invalid("VALIDATION_ERROR", "DELIVERY không nhận tableNumber hoặc thanh toán CASH.");
-        return new CreateOrderRequest(input.orderType(), null, required(input.recipientName(), "recipientName"),
-                required(input.shippingPhone(), "shippingPhone"),
-                required(input.shippingAddress(), "shippingAddress"), input.paymentMethod(), note);
-    }
-
-    private static String required(String value, String field) {
-        String result = trimToNull(value);
-        if (result == null) throw BusinessException.invalid("VALIDATION_ERROR", field + " là bắt buộc với loại đơn này.");
-        return result;
-    }
-
-    // Treat blank text as missing.
-    private static String trimToNull(String value) {
-        String result = value == null ? null : value.trim();
-        return result == null || result.isEmpty() ? null : result;
     }
 
     private static void requireOwner(Order order, long customerId) {

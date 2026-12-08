@@ -1,7 +1,7 @@
 package org.example;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
@@ -116,35 +116,43 @@ class FoodServiceTest {
         assertEquals("INACTIVE", result.get(2L).status());
     }
 
-    @Test void reserveStockChecksAndDecrements() {
-        var food = food(1, 5, "ACTIVE");
-        when(foods.findById(1L)).thenReturn(Optional.of(food));
-        var snapshot = service.reserveStock(1, 5);
-        assertEquals(0, food.getStockQuantity());
-        assertEquals("Phở", snapshot.name());
-        assertEquals(new BigDecimal("40000.00"), snapshot.price());
-        assertError(BusinessException.Type.CONFLICT, "INSUFFICIENT_STOCK", () -> service.reserveStock(1, 1));
-        assertEquals(0, food.getStockQuantity());
-
-        when(foods.findById(2L)).thenReturn(Optional.of(food(2, 5, "INACTIVE")));
-        assertError(BusinessException.Type.CONFLICT, "FOOD_UNAVAILABLE", () -> service.reserveStock(2, 1));
-        assertError(BusinessException.Type.NOT_FOUND, "FOOD_NOT_FOUND", () -> service.reserveStock(3, 1));
+    @Test void reserveAllValidatesFirstThenDecrementsAtomicallyInIdOrder() {
+        when(foods.findAllById(any())).thenReturn(List.of(food(5, 9, "ACTIVE"), food(1, 5, "ACTIVE")));
+        when(foods.decrementStockIfAvailable(anyLong(), anyInt())).thenReturn(1);
+        var cart = new java.util.LinkedHashMap<Long, Integer>();
+        cart.put(5L, 2);
+        cart.put(1L, 5);
+        var snapshot = service.reserveAll(cart);
+        assertEquals("Phở", snapshot.get(1L).name());
+        assertEquals(new BigDecimal("40000.00"), snapshot.get(5L).price());
+        var order = inOrder(foods);
+        order.verify(foods).decrementStockIfAvailable(1, 5);
+        order.verify(foods).decrementStockIfAvailable(5, 2);
+        verify(foods, never()).save(any());
     }
 
-    @Test void checkoutErrorsNameTheFood() {
-        when(foods.findById(1L)).thenReturn(Optional.of(food(1, 0, "ACTIVE")));
-        when(foods.findById(2L)).thenReturn(Optional.of(food(2, 5, "INACTIVE")));
-        assertEquals("Món \"Phở\" không đủ tồn kho.",
-                assertThrows(BusinessException.class, () -> service.reserveStock(1, 1)).getMessage());
+    @Test void reserveAllFailsBeforeAnyUpdateWhenFoodMissingOrInactive() {
+        when(foods.findAllById(any())).thenReturn(List.of(food(1, 5, "ACTIVE"), food(2, 5, "INACTIVE")));
+        assertError(BusinessException.Type.CONFLICT, "FOOD_UNAVAILABLE", () -> service.reserveAll(java.util.Map.of(1L, 1, 2L, 1)));
         assertEquals("Món \"Phở\" đã ngừng bán.",
-                assertThrows(BusinessException.class, () -> service.reserveStock(2, 1)).getMessage());
+                assertThrows(BusinessException.class, () -> service.reserveAll(java.util.Map.of(2L, 1))).getMessage());
+        assertError(BusinessException.Type.NOT_FOUND, "FOOD_NOT_FOUND", () -> service.reserveAll(java.util.Map.of(1L, 1, 3L, 1)));
+        verify(foods, never()).decrementStockIfAvailable(anyLong(), anyInt());
     }
 
-    @Test void releaseStockRestoresEvenForInactiveFood() {
-        var food = food(2, 1, "INACTIVE");
-        when(foods.findById(2L)).thenReturn(Optional.of(food));
-        service.releaseStock(2, 3);
-        assertEquals(4, food.getStockQuantity());
-        assertError(BusinessException.Type.NOT_FOUND, "FOOD_NOT_FOUND", () -> service.releaseStock(3, 1));
+    @Test void reserveAllReportsInsufficientStockWhenAtomicUpdateMatchesNoRow() {
+        when(foods.findAllById(any())).thenReturn(List.of(food(1, 0, "ACTIVE")));
+        when(foods.decrementStockIfAvailable(1, 1)).thenReturn(0);
+        var error = assertThrows(BusinessException.class, () -> service.reserveAll(java.util.Map.of(1L, 1)));
+        assertEquals("INSUFFICIENT_STOCK", error.code());
+        assertEquals("Món \"Phở\" không đủ tồn kho.", error.getMessage());
+    }
+
+    @Test void releaseAllIncrementsAtomicallyEvenForInactiveFood() {
+        when(foods.incrementStock(2, 3)).thenReturn(1);
+        service.releaseAll(java.util.Map.of(2L, 3));
+        verify(foods).incrementStock(2, 3);
+        verify(foods, never()).findById(anyLong());
+        assertError(BusinessException.Type.NOT_FOUND, "FOOD_NOT_FOUND", () -> service.releaseAll(java.util.Map.of(3L, 1)));
     }
 }

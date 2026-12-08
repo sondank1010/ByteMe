@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -113,21 +114,34 @@ public class FoodService {
     }
 
 
+    /**
+     * Giữ hàng cho cả giỏ trong transaction của checkout.
+     * 1 câu SELECT lấy tên/giá snapshot của mọi món, kiểm tra tồn tại/đang bán trước khi khóa gì,
+     * rồi mỗi món một câu UPDATE nguyên tử theo thứ tự id tăng dần (mọi transaction khóa hàng
+     * foods theo cùng thứ tự nên không deadlock giữa các giỏ có nhiều món).
+     */
     @Transactional
-    public FoodDto reserveStock(long id, int quantity) {
-        Food food = findFood(id);
-        requireActive(food);
-        if (food.getStockQuantity() < quantity) {
-            throw BusinessException.conflict("INSUFFICIENT_STOCK", "Món \"" + food.getName() + "\" không đủ tồn kho.");
+    public Map<Long, FoodDto> reserveAll(Map<Long, Integer> quantities) {
+        Map<Long, Food> foods = foodRepository.findAllById(quantities.keySet()).stream()
+                .collect(Collectors.toMap(Food::getId, Function.identity()));
+        for (Long id : quantities.keySet()) {
+            Food food = foods.get(id);
+            if (food == null) throw foodNotFound();
+            requireActive(food);
         }
-        food.setStockQuantity(food.getStockQuantity() - quantity);
-        return FoodDto.fromEntity(food);
+        new TreeMap<>(quantities).forEach((id, quantity) -> {
+            if (foodRepository.decrementStockIfAvailable(id, quantity) == 0) throw insufficientStock(foods.get(id));
+        });
+        return foods.values().stream().map(FoodDto::fromEntity)
+                .collect(Collectors.toMap(FoodDto::id, Function.identity()));
     }
 
+    /** Hoàn tồn kho khi hủy đơn: cộng nguyên tử, cùng thứ tự id tăng dần như lúc giữ hàng. */
     @Transactional
-    public void releaseStock(long id, int quantity) {
-        Food food = findFood(id);
-        food.setStockQuantity(food.getStockQuantity() + quantity);
+    public void releaseAll(Map<Long, Integer> quantities) {
+        new TreeMap<>(quantities).forEach((id, quantity) -> {
+            if (foodRepository.incrementStock(id, quantity) == 0) throw foodNotFound();
+        });
     }
 
     private Food findFood(long id) {
@@ -144,6 +158,10 @@ public class FoodService {
         if (!ACTIVE.equals(food.getStatus())) {
             throw BusinessException.conflict("FOOD_UNAVAILABLE", "Món \"" + food.getName() + "\" đã ngừng bán.");
         }
+    }
+
+    private static BusinessException insufficientStock(Food food) {
+        return BusinessException.conflict("INSUFFICIENT_STOCK", "Món \"" + food.getName() + "\" không đủ tồn kho.");
     }
 
     private static BusinessException foodNotFound() {

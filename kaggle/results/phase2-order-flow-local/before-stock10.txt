@@ -1,0 +1,2 @@
+# before-stock10 | buyers=200 stock=10 threads=64 rounds=1 cpus=8
+flash-sale round 1                       ok=  13 soldOut=   0 emptyCart=  0 invalidTransition=  0 otherErr=187 {CannotAcquireLockException=187} | sold=13 stockLeft=4 OVERSELL=3 lostUpdate=-7 sideDrift=-7 | 129.7 req/s p50=354.1ms p95=1174.3ms p99=1406.4ms

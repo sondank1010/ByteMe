@@ -36,3 +36,10 @@ springdoc:
     # Swagger UI đọc OpenAPI viết tay thay vì tài liệu sinh tự động.
     url: /openapi.yaml
     disable-swagger-default-url: true
+orders:
+  checkout-queue:
+    # Command + Producer-Consumer cho POST /api/orders: giới hạn số transaction checkout song song.
+    enabled: ${ORDERS_CHECKOUT_QUEUE_ENABLED:true}
+    workers: ${ORDERS_CHECKOUT_QUEUE_WORKERS:8}
+    capacity: ${ORDERS_CHECKOUT_QUEUE_CAPACITY:2000}
+    wait-timeout: ${ORDERS_CHECKOUT_QUEUE_WAIT_TIMEOUT:20s}

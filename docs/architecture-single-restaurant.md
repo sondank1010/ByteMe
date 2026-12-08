@@ -61,8 +61,8 @@ flowchart TB
         Repositories --> EntityModel
         AuthCore -.->|"PasswordHasher / TokenIssuer"| Platform
         CartCore -->|"getAvailableFood, findByIds"| FoodCore
-        OrderCore -->|"getItemsForCheckout, clearCart"| CartCore
-        OrderCore -->|"reserveStock, releaseStock"| FoodCore
+        OrderCore -->|"lockItemsForCheckout, clearCart"| CartCore
+        OrderCore -->|"reserveAll, releaseAll"| FoodCore
     end
 
     Security --> Controllers
@@ -87,6 +87,7 @@ sequenceDiagram
     actor Customer as Khách hàng
     participant Sec as Security filter (JWT)
     participant API as OrderController
+    participant Queue as CheckoutQueue
     participant Order as OrderService
     participant Cart as CartService
     participant Food as FoodService
@@ -103,31 +104,37 @@ sequenceDiagram
         Sec->>API: AuthenticatedUser(userId, role)
         API->>API: @Valid: orderType, paymentMethod bắt buộc, độ dài trường (sai: 400 VALIDATION_ERROR)
         API->>API: CurrentUser.id(user) — subject phải là ID số (nếu không: 403)
-        API->>Order: create(customerId, request) — @Transactional bắt đầu
-        Order->>Order: quy tắc DINE_IN/DELIVERY: số bàn/thông tin giao hàng, phương thức thanh toán
+        API->>Queue: CheckoutQueue.submit(customerId, request) — Command vào hàng đợi có giới hạn
+        alt Hàng đợi đầy / chờ quá wait-timeout trước khi được nhận
+            Queue-->>Customer: 503 CHECKOUT_BUSY (lệnh bị hủy, chắc chắn không tạo đơn)
+        end
+        Queue->>Order: worker (consumer) gọi create(customerId, request) — @Transactional bắt đầu
+        Order->>Order: OrderTypePolicy (Strategy DINE_IN/DELIVERY): số bàn/thông tin giao hàng, phương thức thanh toán
         alt Dữ liệu không hợp lệ
             Order-->>Customer: 400 VALIDATION_ERROR (chưa có truy vấn DB nào)
         else Hợp lệ
-            Order->>Cart: getItemsForCheckout(customerId)
-            Cart->>DB: SELECT carts WHERE user_id = ?, rồi đọc cart_items
+            Order->>Cart: lockItemsForCheckout(customerId)
+            Cart->>DB: SELECT carts JOIN cart_items WHERE user_id = ? FOR UPDATE
             Cart-->>Order: foodId → quantity theo thứ tự dòng giỏ (rỗng nếu chưa có giỏ)
-            alt Chưa có giỏ hoặc giỏ rỗng
+            alt Chưa có giỏ hoặc giỏ rỗng (kể cả request thứ hai của một double-submit)
                 Order-->>Customer: 400 EMPTY_CART (rollback)
             else Có món
-                loop Mỗi món theo thứ tự dòng giỏ
-                    Order->>Food: reserveStock(foodId, quantity)
-                    Food->>DB: SELECT foods WHERE id = ? (không khóa hàng)
-                    alt Không có món / ngừng bán / thiếu kho
-                        Food-->>Customer: 404 FOOD_NOT_FOUND / 409 FOOD_UNAVAILABLE / 409 INSUFFICIENT_STOCK (rollback toàn bộ)
-                    else Đủ điều kiện
-                        Food->>Food: giảm stockQuantity (ghi xuống DB khi flush)
-                        Food-->>Order: tên + giá hiện tại (snapshot)
+                Order->>Food: reserveAll(cart)
+                Food->>DB: SELECT foods WHERE id IN (...) — snapshot tên/giá, kiểm tra tồn tại/đang bán
+                alt Không có món / ngừng bán
+                    Food-->>Customer: 404 FOOD_NOT_FOUND / 409 FOOD_UNAVAILABLE (chưa khóa hàng nào)
+                end
+                loop Mỗi món theo id tăng dần (thứ tự khóa cố định)
+                    Food->>DB: UPDATE foods SET stock = stock - ? WHERE id = ? AND status = 'ACTIVE' AND stock >= ?
+                    alt 0 dòng bị ảnh hưởng
+                        Food-->>Customer: 409 INSUFFICIENT_STOCK (rollback toàn bộ)
                     end
                 end
-                Order->>Repo: save(Order PENDING + OrderItem snapshot)
+                Order->>Order: OrderFactory.fromCart(...) — Order PENDING + OrderItem snapshot
+                Order->>Repo: save(order)
                 Repo->>DB: INSERT orders, order_items
                 Order->>Cart: clearCart(customerId)
-                Cart->>DB: flush: UPDATE foods (stock), DELETE cart_items
+                Cart->>DB: DELETE cart_items WHERE cart_id IN (giỏ của khách)
                 Order->>DB: COMMIT
                 Order-->>API: OrderDto (items, totalAmount)
                 API-->>Customer: 201 Created + Location /api/orders/{id}
@@ -140,15 +147,23 @@ Giá và tổng tiền do server tính từ dữ liệu món đọc trong transa
 
 Giỏ được tạo ở lần thêm món đầu tiên (`addToCart`). `GET /api/cart` khi chưa có giỏ trả `200` với `id: null`, `items: []` và không ghi gì vào database. Sửa/xóa dòng giỏ khi chưa có giỏ trả `404 CART_ITEM_NOT_FOUND`.
 
-Pháe 1 hiện tại có một số hạn chế:
+### Phase 2: luồng đặt đơn nhất quán khi tải đỉnh
 
-- Checkout đồng thời có thể bán vượt kho (lost update): hai transaction cùng đọc một giá trị tồn kho, cùng kiểm tra đủ kho rồi cùng ghi `stock - quantity`, nên tổng số đã bán vượt tồn kho; `stock_quantity` không bị âm vì service chỉ ghi khi tồn kho đọc được ≥ số lượng. Hai checkout cùng một giỏ không được tuần tự hóa: request sau có thể tạo đơn thứ hai hoặc lỗi thay vì nhận `400 EMPTY_CART`.
-- Hai yêu cầu hủy cùng một đơn chạy đồng thời có thể cùng thấy trạng thái cũ và hoàn kho hai lần.
-- Admin sửa món đồng thời với checkout có thể ghi đè tồn kho (lost update).
-- Khách thêm món trong lúc checkout: số lượng cộng thêm vào một dòng giỏ đang được checkout có thể bị dọn mất mà không vào đơn.
-- Checkout đồng thời trên cùng món dễ deadlock: insert `order_items` lấy khóa S trên hàng `foods` (FK), sau đó `UPDATE foods` cần khóa X. InnoDB rollback một transaction; `GlobalErrors` đổi `PessimisticLockingFailureException` thành `409 CONCURRENT_UPDATE` (client gửi lại). Sắp xếp thứ tự món không đủ để tránh trường hợp này.
+Các hạn chế ghi nhận ở phase 1 và cách phase 2 xử lý (số đo trước/sau: [docs/order-flow-phase2.md](order-flow-phase2.md)):
 
-Ràng buộc UNIQUE vẫn còn: hai lần thêm món đầu tiên đồng thời cùng tạo giỏ thì request vi phạm `carts.user_id` nhận `409 CONFLICT`. Các điểm trên để dành cho phase 2 (khóa hàng/khóa lạc quan hoặc cơ chế tương đương) và là mục tiêu đo trước/sau cải tiến trên Kaggle.
+| Hạn chế phase 1 | Phase 2 |
+| --- | --- |
+| Bán vượt kho / lost update: đọc tồn kho trong Java rồi ghi `stock - quantity` | Một câu `UPDATE foods SET stock_quantity = stock_quantity - ? WHERE id = ? AND status = 'ACTIVE' AND stock_quantity >= ?`; 0 dòng → `409 INSUFFICIENT_STOCK` |
+| Deadlock khi nhiều checkout cùng món (khóa S do FK `order_items` rồi nâng lên X) | `UPDATE foods` chạy trước khi insert `order_items`, theo id tăng dần: transaction giữ X ngay từ đầu, không còn nâng khóa |
+| Hai checkout cùng một giỏ tạo hai đơn | Giỏ bị khóa `SELECT ... FOR UPDATE`; request sau nhận `400 EMPTY_CART` |
+| Hủy/xác nhận đồng thời: hoàn kho hai lần hoặc ghi đè trạng thái | Đơn bị khóa `SELECT ... FOR UPDATE` khi đổi trạng thái; hoàn kho bằng `UPDATE ... + ?` |
+| Admin sửa món ghi đè tồn kho | `@DynamicUpdate` trên `Food`: chỉ ghi cột thật sự đổi |
+| Thêm món trong lúc checkout bị dọn mất | Mọi thao tác sửa giỏ cũng khóa giỏ, nên chạy trước hoặc sau checkout |
+| Tải đỉnh: mọi thread Tomcat cùng mở transaction checkout | `CheckoutQueue` (Command + Producer–Consumer): tối đa `orders.checkout-queue.workers` transaction song song, hàng đợi có giới hạn, đầy thì `503 CHECKOUT_BUSY` |
+
+Thứ tự khóa của mọi transaction ghi: `carts` → `foods` (id tăng dần) → insert `orders`/`order_items`; đổi trạng thái: `orders` → `foods` (id tăng dần). Không có chu trình nên không deadlock giữa các luồng này.
+
+Ràng buộc UNIQUE vẫn còn: hai lần thêm món đầu tiên đồng thời cùng tạo giỏ thì request vi phạm `carts.user_id` nhận `409 CONFLICT`.
 
 ## Sequence hủy đơn (UC15, UC17)
 
@@ -163,17 +178,17 @@ sequenceDiagram
 
     User->>API: DELETE /api/orders/{id} (CUSTOMER) hoặc PUT status CANCELLED (EMPLOYEE)
     API->>Order: cancel(customerId, id) / updateStatus(employeeId, id, CANCELLED)
-    Order->>DB: SELECT orders WHERE id = ?
-    Order->>Order: Kiểm tra tồn tại (404), chủ đơn với khách (403), bước chuyển hợp lệ (409)
-    loop Mỗi dòng đơn theo thứ tự trong đơn
-        Order->>Food: releaseStock(foodId, quantity)
-        Food->>DB: SELECT foods WHERE id = ?, rồi tăng stock
+    Order->>DB: SELECT orders WHERE id = ? FOR UPDATE
+    Order->>Order: Kiểm tra tồn tại (404), chủ đơn với khách (403); OrderState quyết định bước chuyển hợp lệ (409)
+    Order->>Food: releaseAll(foodId → quantity)
+    loop Mỗi món theo id tăng dần
+        Food->>DB: UPDATE foods SET stock_quantity = stock_quantity + ? WHERE id = ?
     end
-    Order->>DB: COMMIT (UPDATE foods, UPDATE orders status = CANCELLED, cancelled_at, updated_at)
+    Order->>DB: COMMIT (UPDATE orders status = CANCELLED, cancelled_at, updated_at)
     Order-->>User: 200 + đơn sau khi hủy (giữ đơn và chi tiết làm lịch sử)
 ```
 
-`CANCELLED` là trạng thái cuối nên hủy lần hai (tuần tự) nhận `409 INVALID_ORDER_TRANSITION` và không hoàn kho lại. Phase 1 không khóa đơn, nên hai yêu cầu hủy **đồng thời** vẫn có thể hoàn kho hai lần (xem [Giới hạn phase 1](#giới-hạn-phase-1)). Hoàn kho áp dụng cả cho món đã ngừng bán.
+`CANCELLED` là trạng thái cuối nên hủy lần hai nhận `409 INVALID_ORDER_TRANSITION` và không hoàn kho lại. Vì đơn bị khóa khi đổi trạng thái, điều này đúng cả khi hai yêu cầu hủy chạy **đồng thời**. Hoàn kho áp dụng cả cho món đã ngừng bán.
 
 ## Trạng thái theo hình thức phục vụ
 
@@ -194,5 +209,7 @@ flowchart LR
 | PROCESSING | CANCELLED; DINE_IN → COMPLETED; DELIVERY → SHIPPING | — |
 | SHIPPING | COMPLETED | — |
 | COMPLETED, CANCELLED | — | — |
+
+Bảng này được cài bằng **State pattern** (`service/order/OrderState`: mỗi trạng thái một lớp, tự biết chuyển sang đâu và ghi metadata gì khi được vào). Bước sau `PROCESSING` khác nhau theo loại đơn nên State hỏi **Strategy** `OrderTypePolicy` (`DineInPolicy` → COMPLETED, `DeliveryPolicy` → SHIPPING); cùng Strategy đó kiểm tra trường bắt buộc và phương thức thanh toán khi tạo đơn.
 
 Xác nhận lưu `confirmed_by`/`confirmed_at`; hủy lưu `cancelled_at`, giữ thông tin xác nhận nếu có; hoàn thành lưu `completed_at`. Thời gian do `OrderService` gán theo UTC (độ chính xác micro giây); thứ tự các mốc do service bảo đảm, schema không có CHECK. CASH chỉ cho DINE_IN, COD chỉ cho DELIVERY, BANK_TRANSFER cho cả hai. `tableNumber` là nhãn bàn lưu trong đơn; giai đoạn này chưa có đặt bàn hay quản lý bàn.
