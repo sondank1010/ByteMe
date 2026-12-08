@@ -18,13 +18,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AdaptersTest {
     @Test void bcryptRoundTripAndUtf8Limit() {
-        var hasher = new BCryptPasswordHasher();
+        var hasher = new BCryptPasswordHasher(10);
         String hash = hasher.hash("Sample-Test-Password");
         assertNotEquals("Sample-Test-Password", hash);
         assertTrue(hasher.matches("Sample-Test-Password", hash));
         assertFalse(hasher.matches("Wrong-Password", hash));
         assertThrows(IllegalArgumentException.class, () -> hasher.hash("ế".repeat(25)));
     }
+
+    @Test void bcryptRejectsCostsOutsideSupportedRange() {
+        assertThrows(IllegalArgumentException.class, () -> new BCryptPasswordHasher(9));
+        assertThrows(IllegalArgumentException.class, () -> new BCryptPasswordHasher(17));
+    }
+
     @Test void signedTokenContainsServerIdentityAndExpiresExactly() throws Exception {
         var key = new RSAKeyGenerator(2048).generate();
         Instant now = Instant.parse("2026-10-07T00:00:00Z");

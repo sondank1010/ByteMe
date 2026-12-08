@@ -98,6 +98,8 @@ docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYS
      $env:DB_URL="jdbc:mysql://localhost:3306/starter"; $env:DB_USERNAME="starter"; $env:DB_PASSWORD="local-development-only"; .\mvnw.cmd spring-boot:run
      ```
 
+`AUTH_BCRYPT_COST` mặc định là `10` và nhận giá trị từ `10` đến `16`. Để thử cost `11`, đặt `AUTH_BCRYPT_COST=11` trong `.env` rồi chạy `docker compose up -d`. Cost mới áp dụng cho mật khẩu tạo sau khi đổi. Tài khoản cũ vẫn đăng nhập được bằng hash đã lưu.
+
 ### Bước 3: Tài khoản thử nghiệm (Seed Accounts)
 Sau khi nạp `seed.sql`, hệ thống có sẵn các tài khoản với mật khẩu chung là **`ByteMeDemo!2026`**:
 - **ADMIN:** `admin@byteme.example` (thêm, sửa, ngừng kinh doanh món)
