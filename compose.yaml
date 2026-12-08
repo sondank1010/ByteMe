@@ -19,6 +19,8 @@ services:
       retries: 20
       start_period: 10s
   backend:
+    image: ${BYTEME_IMAGE:-byteme:local}
+    pull_policy: build
     build:
       context: .
     environment:
