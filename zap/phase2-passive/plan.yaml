@@ -1,0 +1,39 @@
+env:
+  contexts:
+    - name: ByteMe local Compose
+      urls:
+        - http://nginx:8080
+  parameters:
+    failOnError: true
+    failOnWarning: true
+jobs:
+  - type: passiveScan-config
+    parameters:
+      scanOnlyInScope: true
+  - type: requestor
+    requests:
+      - url: http://nginx:8080/actuator/health
+        responseCode: 200
+      - url: http://nginx:8080/api/foods
+        responseCode: 200
+      - url: http://nginx:8080/api/cart
+        responseCode: 401
+      - url: http://nginx:8080/openapi.yaml
+        responseCode: 200
+      - url: http://nginx:8080/swagger-ui/index.html
+        responseCode: 200
+      - url: http://nginx:8080/swagger-ui/oauth2-redirect.html
+        responseCode: 200
+      - url: http://nginx:8080/swagger-ui/swagger-ui-bundle.js
+        responseCode: 200
+      - url: http://nginx:8080/swagger-ui/swagger-ui.css
+        responseCode: 200
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: report.json
+      reportTitle: ByteMe local passive review

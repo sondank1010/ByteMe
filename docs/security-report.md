@@ -4,6 +4,8 @@
 **Ngày kiểm thử:** 25/10/2026  
 **Phạm vi báo cáo:** Hai đợt ZAP backend và một đợt kiểm tra trực tiếp quyền sở hữu dữ liệu (BOLA). Không bao gồm Kaggle/hiệu năng.
 
+**Tái kiểm ngày 08/12/2026:** [Bảng ZAP thụ động phase 1/phase 2](phase2/role4-results.md#chạy-lại-kiểm-tra-zap) dùng cùng kịch bản GET cho hai bản. Cảnh báo phiên bản thư viện Swagger và thiếu CSP vẫn xuất hiện.
+
 ## 1. Tóm tắt
 
 ByteMe đã được kiểm tra API công khai, API sau đăng nhập và quyền truy cập dữ liệu theo vai trò/chủ sở hữu (BOLA). Cả ba đợt ghi nhận hoàn tất, chi tiết thao tác từng track được lưu trong `RUN.json`.
