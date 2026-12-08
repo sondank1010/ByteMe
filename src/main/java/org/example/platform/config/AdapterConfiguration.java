@@ -49,8 +49,10 @@ public class AdapterConfiguration {
             } catch(RuntimeException e) { return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token","JWT không hợp lệ",null)); }
         });return decoder;
     }
-    @Bean LoginRateLimiter loginRateLimiter(Clock clock,@Value("${auth.login.email-limit}") int email,
-         @Value("${auth.login.ip-limit}") int ip,@Value("${auth.login.window-seconds}") long window) {
-        return new LoginRateLimiter(clock,email,ip,window);
+    @Bean LoginRateLimiter loginRateLimiter(Clock clock, @Value("${auth.login.email-limit}") int email,
+         @Value("${auth.login.ip-limit}") int ip, @Value("${auth.login.window-seconds}") long window,
+         @Value("${auth.login.instance-limit}") int instanceLimit,
+         @Value("${auth.login.instance-window-seconds}") int instanceWindowSeconds) {
+        return new LoginRateLimiter(clock, email, ip, window, instanceLimit, instanceWindowSeconds);
     }
 }

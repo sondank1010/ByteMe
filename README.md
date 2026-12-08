@@ -104,6 +104,8 @@ docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYS
 
 Circuit Breaker mở mạch sau 3 lỗi kết nối hoặc timeout DB liên tiếp khi tra tài khoản. Khi mạch mở, login trả `503 LOGIN_UNAVAILABLE` ngay. Sau `AUTH_LOGIN_BREAKER_OPEN_SECONDS` (mặc định `10`), một lượt tra thử quyết định có đóng mạch lại hay không.
 
+Mỗi backend còn giới hạn tổng số yêu cầu login theo `AUTH_LOGIN_INSTANCE_LIMIT` (mặc định `20`) trong mỗi cửa sổ `AUTH_LOGIN_INSTANCE_WINDOW_SECONDS` (mặc định `1` giây). API kiểm tra quota IP rồi quota tổng trước khi đọc JSON, sau đó kiểm tra quota email khi dữ liệu hợp lệ. Vượt quota trả `429 LOGIN_RATE_LIMITED` ngay kèm `Retry-After`.
+
 ### Bước 3: Tài khoản thử nghiệm (Seed Accounts)
 Sau khi nạp `seed.sql`, hệ thống có sẵn các tài khoản với mật khẩu chung là **`ByteMeDemo!2026`**:
 - **ADMIN:** `admin@byteme.example` (thêm, sửa, ngừng kinh doanh món)

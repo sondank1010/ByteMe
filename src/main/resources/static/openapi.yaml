@@ -87,8 +87,9 @@ paths:
         hoặc password trả 401 INVALID_CREDENTIALS; chỉ sau khi password đúng mới
         kiểm tra trạng thái tài khoản, INACTIVE/LOCKED trả 403 ACCOUNT_NOT_ACTIVE.
         Quota in-memory mặc định 100 request/IP và 10 request/email đã chuẩn hóa
-        trong cửa sổ 900 giây, cấu hình được qua auth.login. Quota IP tính trước
-        khi đọc body; quota email tính sau khi email/password hợp lệ về định dạng;
+        trong cửa sổ 900 giây, cộng với quota tổng 20 request mỗi giây trên mỗi backend.
+        Quota IP rồi quota tổng được kiểm tra trước khi đọc body. Quota email tính
+        sau khi email/password hợp lệ về định dạng;
         request đã qua kiểm tra định dạng tiêu quota email, kể cả khi pool đầy.
         Vượt quota trả 429 LOGIN_RATE_LIMITED. Pool đầy trả 503 LOGIN_BUSY.
         Hai trường hợp này có Retry-After. Lỗi kết nối hoặc timeout khi tra tài khoản,
@@ -844,7 +845,7 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
     TooManyRequests:
-      description: Vượt giới hạn đăng nhập theo email hoặc IP.
+      description: Vượt giới hạn đăng nhập theo email, IP hoặc tổng số request trên backend.
       headers:
         Retry-After:
           description: Số giây cần chờ trước khi thử lại.

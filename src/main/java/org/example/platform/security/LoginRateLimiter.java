@@ -1,5 +1,8 @@
 package org.example.platform.security;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RateLimiterConfig;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 public final class LoginRateLimiter {
@@ -10,13 +13,29 @@ public final class LoginRateLimiter {
     private record Bucket(long start,int count) {}
     private final Map<String,Bucket> buckets=new HashMap<>();
     private final Clock clock;private final int emailLimit,ipLimit;private final long window;
+    private final RateLimiter instanceQuota;
+    private final int instanceWindowSeconds;
     private long nextCleanup;
-    public LoginRateLimiter(Clock clock,int emailLimit,int ipLimit,long window) {
+    public LoginRateLimiter(Clock clock, int emailLimit, int ipLimit, long window,
+                            int instanceLimit, int instanceWindowSeconds) {
         if(emailLimit<=0 || ipLimit<=0 || window<=0) throw new IllegalArgumentException("Quota phải dương");
         this.clock=clock;this.emailLimit=emailLimit;this.ipLimit=ipLimit;this.window=window;
+        this.instanceWindowSeconds = instanceWindowSeconds;
+        this.instanceQuota = RateLimiter.of("login-instance", RateLimiterConfig.custom()
+                .limitForPeriod(instanceLimit)
+                .limitRefreshPeriod(Duration.ofSeconds(instanceWindowSeconds))
+                .timeoutDuration(Duration.ZERO)
+                .build());
     }
     public void email(String email) { take("email:"+email,emailLimit); }
-    public void ip(String ip) { take("ip:"+ip,ipLimit); }
+
+    public void checkRequest(String ip) {
+        take("ip:" + ip, ipLimit);
+        if (!instanceQuota.acquirePermission()) {
+            throw new LimitExceeded(instanceWindowSeconds);
+        }
+    }
+
     private synchronized void take(String key,int limit) {
         long now=clock.instant().getEpochSecond();
         if(now>=nextCleanup) { buckets.entrySet().removeIf(e->now>=e.getValue().start()+window);nextCleanup=now+window; }

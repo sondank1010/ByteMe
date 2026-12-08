@@ -22,7 +22,7 @@
 - [ ] **5. Bảo vệ đăng nhập và kiểm tra bảo mật — Người 4**
   - [x] Cho phép cấu hình **BCrypt cost** và xác nhận tài khoản cũ vẫn đăng nhập được.
   - [ ] Đo chi phí CPU ở các mức BCrypt.
-  - [ ] Rà soát **rate limit** cho login.
+  - [x] Bổ sung **rate limit tổng** cho login trên mỗi backend, giữ quota IP/email và trả `429` khi vượt hạn mức.
   - [ ] Chạy lại **ZAP** để đối chiếu cảnh báo bảo mật.
 
 - [ ] **6. Đo và chứng minh thay đổi — Người 1 + Người 4**
