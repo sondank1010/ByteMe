@@ -36,3 +36,10 @@ springdoc:
     # Swagger UI đọc OpenAPI viết tay thay vì tài liệu sinh tự động.
     url: /openapi.yaml
     disable-swagger-default-url: true
+food:
+  cache:
+    # Cache thực đơn (Decorator CachedFoodService). Tắt: FOOD_CACHE_ENABLED=false.
+    enabled: ${FOOD_CACHE_ENABLED:true}
+    # Độ cũ tối đa của dữ liệu cache; thay đổi món/tồn kho còn xóa cache ngay sau commit.
+    ttl-seconds: ${FOOD_CACHE_TTL_SECONDS:30}
+    max-entries: ${FOOD_CACHE_MAX_ENTRIES:1000}

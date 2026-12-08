@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS `foods` (
     `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     PRIMARY KEY (`id`),
     CONSTRAINT `uq_foods_name` UNIQUE (`name`),
+    -- Pha 2 (đọc): lọc thực đơn theo trạng thái + danh mục, thay vì quét toàn bảng.
+    KEY `idx_foods_status_category` (`status`, `category_id`),
+    -- Pha 2 (đọc): tìm kiếm FULLTEXT; ngram để khớp tiếng Việt không cần tách từ (token 2 ký tự).
+    FULLTEXT KEY `ft_foods_name_description` (`name`, `description`) WITH PARSER ngram,
     CONSTRAINT `fk_foods_category` FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 

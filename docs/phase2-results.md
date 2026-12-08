@@ -1,0 +1,45 @@
+# Kết quả cải tiến pha 2
+
+Mỗi cải tiến ghi vào một mục riêng trước khi gộp, để cuối cùng có bảng tích lũy.
+
+## Người 2: hiệu năng đọc (thực đơn, tìm kiếm, cache)
+
+### Thay đổi
+
+| Hạng mục | Trước | Sau |
+|---|---|---|
+| Lọc thực đơn | Không có index trên `status`, `category_id` | Index `idx_foods_status_category (status, category_id)` |
+| Tìm kiếm | `LIKE '%kw%'` trên `name`, `description` (quét toàn bảng) | `FULLTEXT ... WITH PARSER ngram`, `MATCH ... AGAINST ("kw" IN BOOLEAN MODE)`; từ khóa 1 ký tự vẫn dùng LIKE |
+| Kích thước phản hồi | Luôn trả toàn bộ | `page`/`size` tùy chọn (size tối đa 100); bỏ cả hai thì trả toàn bộ như cũ |
+| Cache server | Không | Caffeine, TTL 30 giây, tối đa 1000 khóa |
+| Cache HTTP | Không | `ETag` (SHA-256 nội dung) + `Cache-Control: public, max-age=30`, `If-None-Match` khớp trả 304 |
+| Xóa cache | Không áp dụng | `FoodUpdatedEvent` sau commit |
+
+### Design pattern
+
+- **Decorator** (`CachedFoodService` bọc `FoodService`, cùng interface `FoodCatalog`): không sửa nghiệp vụ, tắt bằng `FOOD_CACHE_ENABLED=false`. Cache nằm ngoài `FoodService`, nên `ArchitectureTest` (service không import web/DB) vẫn xanh.
+- **Observer** (`FoodUpdatedEvent`, Spring `ApplicationEvent`): `FoodService` phát sự kiện khi tạo, sửa, xóa món và khi đổi tồn kho; `CachedFoodService` nghe ở `AFTER_COMMIT` và xóa cache. `FoodService` không biết cache tồn tại.
+- Chi phí: thêm interface và một lớp; luồng đọc đi qua một tầng gián tiếp.
+
+### Độ cũ tối đa của dữ liệu cache
+
+- Thông thường: 0 giây sau commit (cache bị xóa ngay).
+- Trường hợp xấu nhất: tối đa `food.cache.ttl-seconds` (30 giây). Một request đọc bản cũ trước khi commit, rồi ghi vào cache sau khi cache đã bị xóa, sẽ giữ bản cũ đến hết TTL.
+- Trình duyệt hoặc CDN giữ bản trả về tối đa 30 giây (`max-age=30`) trước khi hỏi lại bằng ETag, nên người dùng có thể thấy dữ liệu cũ thêm tối đa 30 giây.
+- Tồn kho nằm trong `FoodDto`, nên mỗi lần đặt hoặc hủy đơn cũng xóa cache. Lúc flash sale, tỷ lệ cache hit của `/api/foods` sẽ thấp; đây là đánh đổi để không hiển thị tồn kho sai.
+
+### Số đo trước/sau
+
+Chưa đo. Cần script k6 dùng chung của Người 1 và môi trường Kaggle.
+
+| Endpoint | Chỉ số | Trước (baseline pha 1) | Sau |
+|---|---|---|---|
+| `GET /api/foods` | P95 | chưa tách riêng (toàn bộ kịch bản: 8,56 s) | _chưa đo_ |
+| `GET /api/foods/search` | P95 | chưa tách riêng | _chưa đo_ |
+| `GET /api/foods` | tỷ lệ cache hit | không áp dụng | _chưa đo_ |
+
+### Hạn chế đã biết
+
+- Phân trang cắt trong bộ nhớ trên kết quả đã cache, chưa dùng `LIMIT/OFFSET` ở DB. Thực đơn một nhà hàng nhỏ nên chấp nhận được.
+- FULLTEXT ngram khớp theo cụm nhưng không còn là "chuỗi con tuyệt đối": từ khóa ngắn hơn 2 ký tự phải dùng LIKE, và stopword hay `innodb_ft_min_token_size` của server có thể ảnh hưởng kết quả. Cần kiểm chứng trên MySQL 8.4 thật.
+- Cache nằm trong bộ nhớ từng instance. Khi chạy Nginx + 2 backend (việc của Người 4), instance còn lại chỉ cập nhật sau tối đa 30 giây (TTL).
