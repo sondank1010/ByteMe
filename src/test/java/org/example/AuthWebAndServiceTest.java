@@ -1,6 +1,8 @@
 package org.example;
 
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,14 +12,18 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.example.controller.AuthController;
 import org.example.dto.*;
 import org.example.entity.AccountStatus;
 import org.example.repository.AccountRepository;
 import org.example.service.*;
 import org.example.config.SecurityConfiguration;
+import org.example.platform.security.LoginBulkhead;
 import org.example.platform.security.LoginRateLimiter;
 import org.example.shared.api.Role;
 
@@ -29,7 +35,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(AuthController.class)
 @ActiveProfiles("test")
-@Import(SecurityConfiguration.class)
+@Import({SecurityConfiguration.class, LoginBulkhead.class})
+@TestPropertySource(properties = {"auth.login.bulkhead.threads=1", "auth.login.bulkhead.queue-capacity=1"})
 class AuthWebAndServiceTest {
 
     @Autowired MockMvc http;
@@ -146,22 +153,57 @@ class AuthWebAndServiceTest {
 
     @Test
     void webLoginEndpoint() throws Exception {
-        var user = new AccountRecord("1", "Nguyen Van A", "a@example.com", "0900000001", Role.CUSTOMER, AccountStatus.ACTIVE);
-        var token = new AccessToken("jwt-token-abc", 5400, java.time.Instant.now().plusSeconds(5400));
-        when(loginService.login(any())).thenReturn(new LoginResult(token, user));
+        when(loginService.login(any())).thenReturn(successfulLogin());
 
-        http.perform(post("/api/auth/token")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {
-                            "email": "a@example.com",
-                            "password": "Password123!"
-                        }
-                        """))
+        var pending = http.perform(loginRequest()).andExpect(request().asyncStarted()).andReturn();
+        http.perform(asyncDispatch(pending))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accessToken").value("jwt-token-abc"))
                 .andExpect(jsonPath("$.tokenType").value("Bearer"))
                 .andExpect(jsonPath("$.expiresIn").value(5400))
                 .andExpect(jsonPath("$.user.id").value("1"));
+    }
+
+    @Test
+    void loginReturns503WhenWorkerAndQueueAreFull() throws Exception {
+        var workerStarted = new CountDownLatch(1);
+        var releaseWorker = new CountDownLatch(1);
+        when(loginService.login(any())).thenAnswer(invocation -> {
+            workerStarted.countDown();
+            if (!releaseWorker.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Test did not release the login worker");
+            }
+            return successfulLogin();
+        });
+
+        var running = http.perform(loginRequest()).andExpect(request().asyncStarted()).andReturn();
+        MvcResult queued;
+        try {
+            assertTrue(workerStarted.await(5, TimeUnit.SECONDS));
+            queued = http.perform(loginRequest()).andExpect(request().asyncStarted()).andReturn();
+            http.perform(loginRequest())
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(header().string("Retry-After", "1"))
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(jsonPath("$.code").value("LOGIN_BUSY"));
+            verify(loginService, times(1)).login(any());
+        } finally {
+            releaseWorker.countDown();
+        }
+        http.perform(asyncDispatch(running)).andExpect(status().isOk());
+        http.perform(asyncDispatch(queued)).andExpect(status().isOk());
+    }
+
+    private static MockHttpServletRequestBuilder loginRequest() {
+        return post("/api/auth/token").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email":"a@example.com","password":"Password123!"}
+                        """);
+    }
+
+    private static LoginResult successfulLogin() {
+        var user = new AccountRecord("1", "Nguyen Van A", "a@example.com", "0900000001", Role.CUSTOMER, AccountStatus.ACTIVE);
+        var token = new AccessToken("jwt-token-abc", 5400, java.time.Instant.now().plusSeconds(5400));
+        return new LoginResult(token, user);
     }
 }

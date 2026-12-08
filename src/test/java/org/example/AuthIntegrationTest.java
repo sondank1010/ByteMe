@@ -47,6 +47,9 @@ class AuthIntegrationTest {
     }
     org.springframework.test.web.servlet.MvcResult send(String path,Map<String,Object> body,int expected) throws Exception {
         var result=http.perform(post(path).contentType("application/json").content(json.writeValueAsBytes(body))).andReturn();
+        if (result.getRequest().isAsyncStarted()) {
+            result = http.perform(asyncDispatch(result)).andReturn();
+        }
         assertEquals(expected,result.getResponse().getStatus());assertEquals("no-store",result.getResponse().getHeader("Cache-Control"));
         return result;
     }

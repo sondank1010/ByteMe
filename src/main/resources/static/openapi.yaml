@@ -89,8 +89,9 @@ paths:
         Quota in-memory mặc định 100 request/IP và 10 request/email đã chuẩn hóa
         trong cửa sổ 900 giây, cấu hình được qua auth.login. Quota IP tính trước
         khi đọc body; quota email tính sau khi email/password hợp lệ về định dạng;
-        cả đăng nhập thành công và sai credentials đều tiêu quota. Vượt quota trả
-        429 LOGIN_RATE_LIMITED và Retry-After. JWT RS256 có TTL mặc định 5400 giây
+        request đã qua kiểm tra định dạng tiêu quota email, kể cả khi pool đầy.
+        Vượt quota trả 429 LOGIN_RATE_LIMITED. Pool đầy trả 503 LOGIN_BUSY.
+        Cả hai phản hồi có Retry-After. JWT RS256 có TTL mặc định 5400 giây
         (auth.ttl-seconds); chưa có refresh/logout/revocation.
       security: []
       requestBody:
@@ -115,6 +116,18 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: LOGIN_BUSY — pool và hàng đợi đăng nhập đều đầy.
+          headers:
+            Retry-After:
+              description: Số giây cần chờ trước khi thử lại.
+              schema:
+                type: integer
+                example: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
         '500':
           $ref: '#/components/responses/InternalServerError'
   /api/foods:
