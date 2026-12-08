@@ -106,6 +106,24 @@ Circuit Breaker mở mạch sau 3 lỗi kết nối hoặc timeout DB liên ti�
 
 Mỗi backend còn giới hạn tổng số yêu cầu login theo `AUTH_LOGIN_INSTANCE_LIMIT` (mặc định `20`) trong mỗi cửa sổ `AUTH_LOGIN_INSTANCE_WINDOW_SECONDS` (mặc định `1` giây). API kiểm tra quota IP rồi quota tổng trước khi đọc JSON, sau đó kiểm tra quota email khi dữ liệu hợp lệ. Vượt quota trả `429 LOGIN_RATE_LIMITED` ngay kèm `Retry-After`.
 
+#### Chạy hai backend qua Nginx
+
+Sau khi chuẩn bị khóa JWT, dùng Docker Compose v2 có hỗ trợ `!reset`:
+
+```sh
+export SERVER_PORT=18080 DB_PORT=13306
+docker compose -p byteme-scale -f compose.yaml -f compose.scale.yaml up --build -d
+```
+
+Mở `http://127.0.0.1:18080/swagger-ui/index.html` hoặc đợi `/actuator/health` trả `UP`. Nginx là cổng HTTP duy nhất được publish. Hai backend dùng chung MySQL và cặp khóa JWT. Mỗi backend có bộ đếm login riêng.
+
+```sh
+python3 scripts/test-backend-failover.py --project byteme-scale --port 18080
+docker compose -p byteme-scale -f compose.yaml -f compose.scale.yaml down
+```
+
+Xem [quyết định kiến trúc Người 4](docs/phase2/adr-04-auth-and-availability.md) và [kết quả kiểm tra trước/sau](docs/phase2/role4-results.md).
+
 ### Bước 3: Tài khoản thử nghiệm (Seed Accounts)
 Sau khi nạp `seed.sql`, hệ thống có sẵn các tài khoản với mật khẩu chung là **`ByteMeDemo!2026`**:
 - **ADMIN:** `admin@byteme.example` (thêm, sửa, ngừng kinh doanh món)
