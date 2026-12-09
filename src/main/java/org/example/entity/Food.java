@@ -2,9 +2,12 @@ package org.example.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.math.BigDecimal;
 
+// Chỉ ghi các cột thật sự đổi: admin sửa tên/giá không ghi đè stock_quantity mà checkout vừa trừ.
+@DynamicUpdate
 @Entity
 @Table(name = "foods")
 @Getter

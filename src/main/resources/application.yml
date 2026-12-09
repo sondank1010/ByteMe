@@ -43,3 +43,10 @@ food:
     # Độ cũ tối đa của dữ liệu cache; thay đổi món/tồn kho còn xóa cache ngay sau commit.
     ttl-seconds: ${FOOD_CACHE_TTL_SECONDS:30}
     max-entries: ${FOOD_CACHE_MAX_ENTRIES:1000}
+orders:
+  checkout-queue:
+    # Command + Producer-Consumer cho POST /api/orders: giới hạn số transaction checkout song song.
+    enabled: ${ORDERS_CHECKOUT_QUEUE_ENABLED:true}
+    workers: ${ORDERS_CHECKOUT_QUEUE_WORKERS:8}
+    capacity: ${ORDERS_CHECKOUT_QUEUE_CAPACITY:2000}
+    wait-timeout: ${ORDERS_CHECKOUT_QUEUE_WAIT_TIMEOUT:20s}

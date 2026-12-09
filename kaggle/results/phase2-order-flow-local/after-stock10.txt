@@ -1,0 +1,2 @@
+# after-stock10 | buyers=200 stock=10 threads=64 rounds=1 cpus=8
+flash-sale round 1                       ok=  10 soldOut= 190 emptyCart=  0 invalidTransition=  0 otherErr=  0 {} | sold=10 stockLeft=0 OVERSELL=0 lostUpdate=0 sideDrift=0 | 161.3 req/s p50=309.3ms p95=977.8ms p99=1186.8ms

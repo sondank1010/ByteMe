@@ -45,3 +45,30 @@ cp target/application.jar src/main/resources/db/schema.sql src/main/resources/db
    * **Internet**: Bật **ON** (bắt buộc).
 3. Nhấn **+ Add Input** ở góc trên bên phải ➔ Chọn tab **Your Datasets** ➔ Add dataset `byteme-dataset` vừa tạo.
 4. Bấm **Run All** để chạy toàn bộ quá trình kiểm thử tải và xem biểu đồ kết quả.
+
+---
+
+## ⚡ Flash sale: so sánh trước/sau cải tiến luồng đặt đơn
+
+Notebook `byteme_flash_sale.ipynb` chạy **cả hai bản jar trên cùng một máy Kaggle CPU** và bắn `POST /api/orders`
+bằng k6 (2.000 khách, 200 VUs, món hot 200 suất), sau đó đếm trực tiếp trong MySQL: số đơn tạo, đã bán, tồn còn,
+**oversell** và **lost update**.
+
+### Chuẩn bị dataset (thêm 2 jar)
+
+```powershell
+# Jar "sau": từ code hiện tại
+.\mvnw.cmd -DskipTests package
+Copy-Item target\application.jar kaggle\dataset\application-after.jar
+
+# Jar "trước": build từ commit gốc 510f641 trong một worktree riêng
+git worktree add ..\byteme-before 510f641
+Push-Location ..\byteme-before; .\mvnw.cmd -DskipTests package; Pop-Location
+Copy-Item ..\byteme-before\target\application.jar kaggle\dataset\application-before.jar
+
+Copy-Item src\main\resources\db\schema.sql, src\main\resources\db\seed.sql kaggle\dataset\
+```
+
+Upload `application-before.jar`, `application-after.jar`, `schema.sql`, `seed.sql` thành một dataset, mở
+`byteme_flash_sale.ipynb`, Add Input dataset đó, Accelerator **None**, Internet **ON**, rồi **Run All**.
+Kết quả: `flash_sale_results.csv`, `flash_sale_report.png` trong tab Output.

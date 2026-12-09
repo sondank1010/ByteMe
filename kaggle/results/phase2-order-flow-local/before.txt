@@ -1,0 +1,7 @@
+# before | buyers=400 stock=100 threads=64 rounds=3 cpus=8
+flash-sale round 1                       ok=  26 soldOut=   0 emptyCart=  0 invalidTransition=  0 otherErr=374 {CannotAcquireLockException=374} | sold=26 stockLeft=89 OVERSELL=0 lostUpdate=-15 sideDrift=-15 | 68.1 req/s p50=534.2ms p95=3167.7ms p99=4255.5ms
+hot-row throughput round 1               ok=  25 soldOut=   0 emptyCart=  0 invalidTransition=  0 otherErr=375 {CannotAcquireLockException=375} | sold=25 stockLeft=999988 OVERSELL=0 lostUpdate=-13 sideDrift=-13 | 164.3 req/s p50=179.4ms p95=1214.7ms p99=1710.8ms
+double-submit (100 giỏ x 2 request)      ok=  12 soldOut=   0 emptyCart=  3 invalidTransition=  0 otherErr=185 {CannotAcquireLockException=185} | sold=12 stockLeft=999994 OVERSELL=0 lostUpdate=-6 sideDrift=0 | 173.2 req/s p50=296.9ms p95=858.7ms p99=1113.2ms
+  orders tạo ra = 12 (kỳ vọng 100)
+cancel x2 + confirm đồng thời (100 đơn)  ok= 262 soldOut=   0 emptyCart=  0 invalidTransition= 38 otherErr=  0 {} | sold=66 stockLeft=999915 OVERSELL=0 lostUpdate=19 sideDrift=0 | 122.1 req/s p50=437.7ms p95=751.9ms p99=830.6ms
+  đơn CANCELLED = 34, suất được hoàn = 15 (phải bằng nhau)

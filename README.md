@@ -69,13 +69,23 @@ python3 -m venv .venv
 .\.venv\Scripts\python scripts/generate-keys.py
 ```
 
+Khi chạy bằng Compose, chuẩn bị bản sao khóa để mount vào container.
+
+```sh
+python scripts/prepare-docker-keys.py
+```
+
+Trên Docker Engine chạy trực tiếp trên Linux, cấp quyền đọc bản sao cho UID `10001` của backend sau mỗi lần chuẩn bị khóa.
+
+```sh
+setfacl -m u:10001:--x .local/docker-keys
+setfacl -m u:10001:r-- .local/docker-keys/private.pem .local/docker-keys/public.pem
+```
+
 ### Bước 2: Khởi chạy hệ thống
 
 #### Cách 1: Sử dụng Docker Compose (Khuyên dùng)
 ```sh
-# Chuẩn bị bản sao khóa phân quyền cho container Docker
-python scripts/prepare-docker-keys.py
-
 # Khởi chạy MySQL và Backend
 docker compose up --build -d
 
@@ -97,6 +107,24 @@ docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYS
      ```powershell
      $env:DB_URL="jdbc:mysql://localhost:3306/starter"; $env:DB_USERNAME="starter"; $env:DB_PASSWORD="local-development-only"; .\mvnw.cmd spring-boot:run
      ```
+
+#### Cách 3: Chạy image từ GitHub Container Registry
+
+Mỗi lần push lên `master`, kể cả sau khi merge pull request, [GitHub Actions](.github/workflows/ci.yml) chạy toàn bộ test Maven, đóng gói `target/application.jar`, rồi build và đẩy image `ghcr.io/sondank1010/byteme` với tag `latest` và SHA đầy đủ của commit.
+
+Sau khi workflow publish image thành công và đã chuẩn bị khóa JWT ở bước 1, chạy lệnh sau để tải backend và khởi động cùng MySQL. Với package riêng tư, đăng nhập trước bằng `docker login ghcr.io -u <github-user>` và nhập personal access token (classic) có quyền `read:packages`. [Tài liệu GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+
+Đặt `BYTEME_IMAGE` trong `.env` với tag `latest` hoặc SHA của commit.
+
+```dotenv
+BYTEME_IMAGE=ghcr.io/sondank1010/byteme:latest
+```
+
+```sh
+docker compose up --no-build --pull always -d
+```
+
+Khi quay lại build local theo cách 1, xóa dòng `BYTEME_IMAGE` để image local dùng tag `byteme:local`.
 
 ### Bước 3: Tài khoản thử nghiệm (Seed Accounts)
 Sau khi nạp `seed.sql`, hệ thống có sẵn các tài khoản với mật khẩu chung là **`ByteMeDemo!2026`**:

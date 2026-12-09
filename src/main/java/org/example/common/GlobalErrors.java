@@ -28,6 +28,7 @@ public class GlobalErrors {
             case FORBIDDEN -> 403;
             case NOT_FOUND -> 404;
             case CONFLICT -> 409;
+            case UNAVAILABLE -> 503;
         };
         return error(r, status, e.code(), e.getMessage());
     }

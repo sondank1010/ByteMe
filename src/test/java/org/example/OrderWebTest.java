@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(OrderController.class)
 @ActiveProfiles("test")
-@Import(SecurityConfiguration.class)
+@Import({SecurityConfiguration.class, org.example.service.CheckoutQueue.class})
 class OrderWebTest {
     @Autowired MockMvc http;
     @MockitoBean OrderService service;
@@ -138,13 +138,15 @@ class OrderWebTest {
         for (var error : List.of(BusinessException.forbidden("FORBIDDEN", "forbidden"),
                 BusinessException.notFound("ORDER_NOT_FOUND", "missing"),
                 BusinessException.conflict("INVALID_ORDER_TRANSITION", "conflict"),
-                BusinessException.conflict("INSUFFICIENT_STOCK", "stock"))) {
+                BusinessException.conflict("INSUFFICIENT_STOCK", "stock"),
+                BusinessException.unavailable("CHECKOUT_BUSY", "busy"))) {
             doThrow(error).when(service).get(anyLong(), any(), eq(1001L));
             int expected = switch (error.type()) {
                 case INVALID -> 400;
                 case FORBIDDEN -> 403;
                 case NOT_FOUND -> 404;
                 case CONFLICT -> 409;
+                case UNAVAILABLE -> 503;
             };
             http.perform(get("/api/orders/1001").header("Authorization", "Bearer customer"))
                     .andExpect(status().is(expected)).andExpect(jsonPath("$.code").value(error.code()))
