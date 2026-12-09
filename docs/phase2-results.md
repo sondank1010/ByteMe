@@ -28,6 +28,10 @@ Mỗi cải tiến ghi vào một mục riêng trước khi gộp, để cuối 
 - Trình duyệt hoặc CDN giữ bản trả về tối đa 30 giây (`max-age=30`) trước khi hỏi lại bằng ETag, nên người dùng có thể thấy dữ liệu cũ thêm tối đa 30 giây.
 - Tồn kho nằm trong `FoodDto`, nên mỗi lần đặt hoặc hủy đơn cũng xóa cache. Lúc flash sale, tỷ lệ cache hit của `/api/foods` sẽ thấp; đây là đánh đổi để không hiển thị tồn kho sai.
 
+### Đã kiểm chứng trên MySQL 8.4 (Testcontainers)
+
+`FoodSearchIntegrationTest`: FULLTEXT trả cùng kết quả với LIKE cũ trên 16 từ khóa; lọc theo danh mục và loại món INACTIVE đúng; `EXPLAIN` dùng `idx_foods_status_category` (`type=ref`) và `ft_foods_name_description` (`type=fulltext`); sửa món thì cache bị xóa và FULLTEXT thấy bản ghi mới.
+
 ### Số đo trước/sau
 
 Chưa đo. Cần script k6 dùng chung của Người 1 và môi trường Kaggle.
@@ -41,5 +45,5 @@ Chưa đo. Cần script k6 dùng chung của Người 1 và môi trường Kaggl
 ### Hạn chế đã biết
 
 - Phân trang cắt trong bộ nhớ trên kết quả đã cache, chưa dùng `LIMIT/OFFSET` ở DB. Thực đơn một nhà hàng nhỏ nên chấp nhận được.
-- FULLTEXT ngram khớp theo cụm nhưng không còn là "chuỗi con tuyệt đối": từ khóa ngắn hơn 2 ký tự phải dùng LIKE, và stopword hay `innodb_ft_min_token_size` của server có thể ảnh hưởng kết quả. Cần kiểm chứng trên MySQL 8.4 thật.
+- FULLTEXT ngram khớp theo cụm nhưng không còn là "chuỗi con tuyệt đối": từ khóa ngắn hơn 2 ký tự phải dùng LIKE. Trên dữ liệu seed, 16 từ khóa thử (có hoa/thường, có dấu/không dấu, cụm nhiều từ) cho cùng tập món với LIKE cũ; chưa thử trên dữ liệu lớn.
 - Cache nằm trong bộ nhớ từng instance. Khi chạy Nginx + 2 backend (việc của Người 4), instance còn lại chỉ cập nhật sau tối đa 30 giây (TTL).
