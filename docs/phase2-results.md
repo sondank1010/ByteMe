@@ -8,7 +8,7 @@ Mỗi cải tiến ghi vào một mục riêng trước khi gộp, để cuối 
 
 | Hạng mục | Trước | Sau |
 |---|---|---|
-| Lọc thực đơn | Không có index trên `status`, `category_id` | Index `idx_foods_status_category (status, category_id)` |
+| Lọc thực đơn | Chỉ có index tự tạo của khóa ngoại trên `category_id`; `status` phải kiểm tra từng dòng | Index `idx_foods_status_category (status, category_id)`; tác động nhỏ vì hầu hết món đều ACTIVE |
 | Tìm kiếm | `LIKE '%kw%'` trên `name`, `description` (quét toàn bảng) | `FULLTEXT ... WITH PARSER ngram`, `MATCH ... AGAINST ("kw" IN BOOLEAN MODE)`; từ khóa 1 ký tự vẫn dùng LIKE |
 | Kích thước phản hồi | Luôn trả toàn bộ | `page`/`size` tùy chọn (size tối đa 100); bỏ cả hai thì trả toàn bộ như cũ |
 | Cache server | Không | Caffeine, TTL 30 giây, tối đa 1000 khóa |
