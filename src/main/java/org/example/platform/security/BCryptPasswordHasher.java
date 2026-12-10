@@ -5,7 +5,15 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.example.service.PasswordHasher;
 
 public final class BCryptPasswordHasher implements PasswordHasher {
-    private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+    private final BCryptPasswordEncoder encoder;
+
+    public BCryptPasswordHasher(int cost) {
+        if (cost < 10 || cost > 16) {
+            throw new IllegalArgumentException("auth.bcrypt.cost phải nằm trong khoảng 10–16");
+        }
+        this.encoder = new BCryptPasswordEncoder(cost);
+    }
+
     @Override public String hash(String rawPassword) {
         requireLength(rawPassword);
         return encoder.encode(rawPassword);

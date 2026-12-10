@@ -1,0 +1,28 @@
+{
+  "one": {
+    "replicas": 1,
+    "before_stop": {
+      "200": 20
+    },
+    "during_stop": {
+      "200": 5,
+      "502": 14,
+      "504": 1
+    },
+    "after_stop": {
+      "502": 20
+    }
+  },
+  "two": {
+    "replicas": 2,
+    "before_stop": {
+      "200": 20
+    },
+    "during_stop": {
+      "200": 20
+    },
+    "after_stop": {
+      "200": 20
+    }
+  }
+}

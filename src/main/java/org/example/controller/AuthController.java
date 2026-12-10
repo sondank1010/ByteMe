@@ -1,18 +1,21 @@
 package org.example.controller;
 
+import jakarta.servlet.http.HttpServletResponse;
+import java.util.concurrent.CompletionStage;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.example.dto.*;
 import org.example.service.*;
+import org.example.platform.security.LoginBulkhead;
 import org.example.platform.security.LoginRateLimiter;
 
 @RestController
 public class AuthController {
     private final RegisterService register;
-    private final LoginService login;
+    private final LoginBulkhead login;
     private final LoginRateLimiter limiter;
 
-    public AuthController(RegisterService register, LoginService login, LoginRateLimiter limiter) {
+    public AuthController(RegisterService register, LoginBulkhead login, LoginRateLimiter limiter) {
         this.register = register;
         this.login = login;
         this.limiter = limiter;
@@ -25,12 +28,14 @@ public class AuthController {
     }
 
     @PostMapping(path = "/api/auth/token", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<TokenResponse> login(@RequestBody LoginRequest request) {
+    public CompletionStage<ResponseEntity<TokenResponse>> login(@RequestBody LoginRequest request,
+                                                                HttpServletResponse response) {
         String email = AuthValidation.email(request.email());
         AuthValidation.password(request.password(), "password", 1);
         limiter.email(email);
-        var result = login.login(new LoginCommand(email, request.password()));
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new TokenResponse(result.token().value(), "Bearer", result.token().expiresIn(), result.user()));
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        return login.login(new LoginCommand(email, request.password()))
+                .thenApply(result -> ResponseEntity.ok(new TokenResponse(result.token().value(), "Bearer",
+                        result.token().expiresIn(), result.user())));
     }
 }

@@ -1,0 +1,77 @@
+{
+  "date": "2026-12-08",
+  "proxy_image": "nginx:1.30.8-alpine",
+  "plan": "zap/phase2-passive/plan.yaml",
+  "zap_image_digest": "sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c",
+  "zap_version": "2.17.1",
+  "before": {
+    "application_commit": "510f6415b6af535ceec77213f0b0c7d5082123f7",
+    "alerts": [
+      {
+        "id": "10003",
+        "name": "Vulnerable JS Library",
+        "severity": "High",
+        "instances": 1
+      },
+      {
+        "id": "10038",
+        "name": "Content Security Policy (CSP) Header Not Set",
+        "severity": "Medium",
+        "instances": 2
+      },
+      {
+        "id": "10036",
+        "name": "Server Leaks Version Information via \"Server\" HTTP Response Header Field",
+        "severity": "Low",
+        "instances": 5
+      },
+      {
+        "id": "10096",
+        "name": "Timestamp Disclosure - Unix",
+        "severity": "Low",
+        "instances": 5
+      },
+      {
+        "id": "10109",
+        "name": "Modern Web Application",
+        "severity": "Informational",
+        "instances": 2
+      }
+    ]
+  },
+  "final": {
+    "application_commit": "4a135e48a9e65756c5e16d15ecc21e1690b8d6eb",
+    "alerts": [
+      {
+        "id": "10003",
+        "name": "Vulnerable JS Library",
+        "severity": "High",
+        "instances": 1
+      },
+      {
+        "id": "10038",
+        "name": "Content Security Policy (CSP) Header Not Set",
+        "severity": "Medium",
+        "instances": 2
+      },
+      {
+        "id": "10036",
+        "name": "Server Leaks Version Information via \"Server\" HTTP Response Header Field",
+        "severity": "Low",
+        "instances": 5
+      },
+      {
+        "id": "10096",
+        "name": "Timestamp Disclosure - Unix",
+        "severity": "Low",
+        "instances": 5
+      },
+      {
+        "id": "10109",
+        "name": "Modern Web Application",
+        "severity": "Informational",
+        "instances": 2
+      }
+    ]
+  }
+}

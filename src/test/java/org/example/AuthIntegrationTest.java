@@ -26,7 +26,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 @org.springframework.test.context.ActiveProfiles("test")
 @org.springframework.context.annotation.Import(AuthIntegrationTest.OtherModuleController.class)
-@SpringBootTest @AutoConfigureMockMvc(print=MockMvcPrint.NONE) @Testcontainers
+@SpringBootTest(properties = "auth.bcrypt.cost=11") @AutoConfigureMockMvc(print=MockMvcPrint.NONE) @Testcontainers
 class AuthIntegrationTest {
     @Container static final MySQLContainer<?> MYSQL=new MySQLContainer<>("mysql:8.4")
         .withDatabaseName("auth_integration").withInitScript("db/schema.sql");
@@ -47,6 +47,9 @@ class AuthIntegrationTest {
     }
     org.springframework.test.web.servlet.MvcResult send(String path,Map<String,Object> body,int expected) throws Exception {
         var result=http.perform(post(path).contentType("application/json").content(json.writeValueAsBytes(body))).andReturn();
+        if (result.getRequest().isAsyncStarted()) {
+            result = http.perform(asyncDispatch(result)).andReturn();
+        }
         assertEquals(expected,result.getResponse().getStatus());assertEquals("no-store",result.getResponse().getHeader("Cache-Control"));
         return result;
     }
@@ -56,6 +59,7 @@ class AuthIntegrationTest {
         assertEquals("new@integration.example",account.path("email").asText());assertEquals("CUSTOMER",account.path("role").asText());
         assertEquals("ACTIVE",account.path("status").asText());assertFalse(account.has("passwordHash"));assertFalse(account.has("password"));
         String hash=db.queryForObject("SELECT password_hash FROM users WHERE email=?",String.class,"new@integration.example");
+        assertTrue(hash.matches("^\\$2[aby]\\$11\\$.*"), "New password hash must use the configured BCrypt cost");
         assertTrue(passwords.matches("Sample-Test-Password",hash));
         var response=send("/api/auth/token",Map.of("email","NEW@integration.example","password","Sample-Test-Password"),200);
         var payload=json.readTree(response.getResponse().getContentAsString());

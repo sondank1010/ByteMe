@@ -11,15 +11,15 @@ class RateLimiterTest {
         public ZoneId getZone(){return ZoneOffset.UTC;}public Clock withZone(ZoneId z){return this;}public Instant instant(){return time;}
     }
     @Test void fixedWindowAndIndependentBuckets() {
-        var clock=new MutableClock();var quota=new LoginRateLimiter(clock,10,100,900);
+        var clock=new MutableClock();var quota=new LoginRateLimiter(clock,10,100,900,1000,60);
         for(int i=0;i<10;i++)quota.email("a@example.test");
         assertEquals(900,assertThrows(LoginRateLimiter.LimitExceeded.class,()->quota.email("a@example.test")).retryAfter());
-        quota.email("b@example.test");for(int i=0;i<100;i++)quota.ip("127.0.0.1");
-        assertThrows(LoginRateLimiter.LimitExceeded.class,()->quota.ip("127.0.0.1"));
-        clock.time=clock.time.plusSeconds(900);quota.email("a@example.test");quota.ip("127.0.0.1");
+        quota.email("b@example.test");for(int i=0;i<100;i++)quota.checkRequest("127.0.0.1");
+        assertThrows(LoginRateLimiter.LimitExceeded.class,()->quota.checkRequest("127.0.0.1"));
+        clock.time=clock.time.plusSeconds(900);quota.email("a@example.test");quota.checkRequest("127.0.0.1");
     }
     @Test void concurrentRequestsCannotOverrunQuota() throws Exception {
-        var quota=new LoginRateLimiter(new MutableClock(),10,100,900);var accepted=new AtomicInteger();
+        var quota=new LoginRateLimiter(new MutableClock(),10,100,900,1000,60);var accepted=new AtomicInteger();
         try(var pool=Executors.newFixedThreadPool(8)) {
             var work=new java.util.ArrayList<Future<?>>();
             for(int i=0;i<40;i++)work.add(pool.submit(()->{try {quota.email("same@example.test");accepted.incrementAndGet();}catch(LoginRateLimiter.LimitExceeded ignored) {}}));
