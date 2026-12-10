@@ -2,9 +2,9 @@
 
 [Đề phase 2](https://github.com/maytinhdibo/KTPM-architecture-solution/blob/main/2026.md#goi-y-pha-2)
 
-- [ ] **1. Refactor để dễ sửa nghiệp vụ — Người 3**
-  - Tách quy tắc chuyển trạng thái đơn (**State**), xử lý theo loại đơn (**Strategy**) và tạo đơn từ giỏ (**Factory**).
-  - Chạy test hồi quy để xác nhận các luồng đặt, xác nhận và hủy đơn vẫn đúng.
+- [x] **1. Refactor để dễ sửa nghiệp vụ — Người 3**
+  - [x] Tách quy tắc chuyển trạng thái đơn (**State**), xử lý theo loại đơn (**Strategy**) và tạo đơn từ giỏ (**Factory**).
+  - [x] Chạy test hồi quy để xác nhận các luồng đặt, xác nhận và hủy đơn vẫn đúng.
 
 - [ ] **2. Tăng tốc API đọc — Người 2**
   - [x] Thêm index `(status, category_id)`, tìm kiếm `FULLTEXT` (ngram) và phân trang `page`/`size` tùy chọn cho `GET /api/foods` và `/api/foods/search`.
@@ -12,9 +12,9 @@
   - [x] Sửa **N+1** ở danh sách đơn bằng cách lấy một trang đơn rồi tải chi tiết cả trang trong một lượt (`@BatchSize`).
   - [ ] So sánh **số câu SQL và P95** trước/sau. Số câu SQL đã đo (trang 5 đơn: 7 → 3); P95 chờ script k6 của Người 1.
 
-- [ ] **3. Giữ đúng tồn kho khi nhiều khách đặt cùng lúc — Người 3**
-  - Trừ tồn kho bằng `UPDATE` có điều kiện đủ hàng trong transaction tạo đơn.
-  - Chạy kịch bản flash sale, đối chiếu số đơn thành công với lượng hàng đã trừ. Mục tiêu **0 đơn bán vượt tồn**. Hàng đợi tạo đơn là phần tùy chọn.
+- [x] **3. Giữ đúng tồn kho khi nhiều khách đặt cùng lúc — Người 3**
+  - [x] Trừ tồn kho bằng `UPDATE` có điều kiện đủ hàng trong transaction tạo đơn.
+  - [x] Chạy kịch bản flash sale, đối chiếu số đơn thành công với lượng hàng đã trừ. Mục tiêu **0 đơn bán vượt tồn**. Hàng đợi tạo đơn là phần tùy chọn.
 
 - [x] **4. Giữ API hoạt động khi quá tải hoặc có sự cố — Người 4**
   - [x] Dùng **Bulkhead** để cô lập tải login, trả `503 LOGIN_BUSY` khi pool và hàng đợi đầy.
