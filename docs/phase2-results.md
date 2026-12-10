@@ -32,6 +32,17 @@ Mỗi cải tiến ghi vào một mục riêng trước khi gộp, để cuối 
 
 `FoodSearchIntegrationTest`: FULLTEXT trả cùng kết quả với LIKE cũ trên 16 từ khóa; lọc theo danh mục và loại món INACTIVE đúng; `EXPLAIN` dùng `idx_foods_status_category` (`type=ref`) và `ft_foods_name_description` (`type=fulltext`); sửa món thì cache bị xóa và FULLTEXT thấy bản ghi mới.
 
+### N+1 ở danh sách đơn (`GET /api/orders`)
+
+Trước: một câu lấy trang đơn, rồi mỗi đơn thêm một câu lấy món. Sau: `@BatchSize(size = 100)` trên `Order.items` lấy món của cả trang bằng một câu `IN`.
+
+| Trang đơn | Trước | Sau |
+|---|---|---|
+| 5 đơn (đo trên MySQL 8.4) | 7 câu SQL | 3 câu SQL |
+| N đơn, N ≤ 100 (suy ra từ cách tải) | N + 2 | 3 |
+
+`OrderIntegrationTest.orderListLoadsItemsOfTheWholePageInOneQuery` đếm bằng Hibernate statistics. P95 chưa đo.
+
 ### Số đo trước/sau
 
 Chưa đo. Cần script k6 dùng chung của Người 1 và môi trường Kaggle.
