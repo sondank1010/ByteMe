@@ -2,6 +2,7 @@ package org.example.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.BatchSize;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -70,6 +71,8 @@ public class Order {
     // Save items with their order.
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
     @OrderBy("id")
+    // Tránh N+1: tải món của cả trang đơn bằng một câu IN thay vì mỗi đơn một câu (size = trang tối đa).
+    @BatchSize(size = 100)
     @Builder.Default
     private List<OrderItem> items = new ArrayList<>();
 }

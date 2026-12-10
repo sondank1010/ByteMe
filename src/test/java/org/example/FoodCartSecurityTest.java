@@ -6,7 +6,7 @@ import org.example.service.CartService;
 import org.example.common.BusinessException;
 import org.example.config.SecurityConfiguration;
 import org.example.controller.FoodController;
-import org.example.service.FoodService;
+import org.example.service.FoodCatalog;
 import org.example.platform.security.LoginRateLimiter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(SecurityConfiguration.class)
 class FoodCartSecurityTest {
     @Autowired MockMvc http;
-    @MockitoBean FoodService foods;
+    @MockitoBean FoodCatalog foods;
     @MockitoBean CartService cart;
     @MockitoBean JwtDecoder decoder;
     @MockitoBean LoginRateLimiter limiter;
@@ -48,6 +48,16 @@ class FoodCartSecurityTest {
                 .expiresAt(Instant.now().plusSeconds(300)).build());
     }
 
+    @Test void publicMenuSendsEtagAndAnswers304WhenUnchanged() throws Exception {
+        when(foods.getActiveFoods(null, null)).thenReturn(java.util.List.of());
+        var etag = http.perform(get("/api/foods")).andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", org.hamcrest.Matchers.containsString("max-age=30")))
+                .andReturn().getResponse().getHeader("ETag");
+        org.junit.jupiter.api.Assertions.assertNotNull(etag);
+        http.perform(get("/api/foods").header("If-None-Match", etag)).andExpect(status().isNotModified());
+        http.perform(get("/api/foods").header("If-None-Match", "\"other\"")).andExpect(status().isOk());
+    }
+
     @Test void publicMenuWorksWithoutTokenButFoodWritesRequireAuthentication() throws Exception {
         http.perform(get("/api/foods")).andExpect(status().isOk());
         http.perform(post("/api/foods").contentType("application/json").content("{}"))
@@ -55,7 +65,7 @@ class FoodCartSecurityTest {
         http.perform(put("/api/foods/1").contentType("application/json").content("{}"))
                 .andExpect(status().isUnauthorized());
         http.perform(delete("/api/foods/1")).andExpect(status().isUnauthorized());
-        verify(foods).getActiveFoods(null);
+        verify(foods).getActiveFoods(null, null);
     }
 
     @Test void onlyAdminCanWriteFoods() throws Exception {

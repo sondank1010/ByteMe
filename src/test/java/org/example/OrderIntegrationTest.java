@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
+import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +32,7 @@ import org.example.shared.api.Role;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import jakarta.persistence.EntityManagerFactory;
 import static org.example.OrderServiceTest.CUSTOMER;
 import static org.example.OrderServiceTest.EMPLOYEE;
 import static org.example.OrderServiceTest.assertCode;
@@ -56,6 +58,7 @@ class OrderIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired OrderService service;
     @Autowired TransactionTemplate transactions;
+    @Autowired EntityManagerFactory entityManagerFactory;
     @MockitoSpyBean CartService carts;
 
     @BeforeEach void seed() {
@@ -159,6 +162,21 @@ class OrderIntegrationTest {
         assertNotNull(service.updateStatus(EMPLOYEE, 1008, OrderStatus.COMPLETED).completedAt());
         assertEquals("COMPLETED", db.queryForObject("SELECT status FROM orders WHERE id = 1008", String.class));
         assertEquals(2L, db.queryForObject("SELECT confirmed_by FROM orders WHERE id = 1008", Long.class));
+    }
+
+    @Test void orderListLoadsItemsOfTheWholePageInOneQuery() {
+        var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+
+        var page = service.list(EMPLOYEE, Role.EMPLOYEE, null, null, 0, 20);
+
+        long statements = statistics.getPrepareStatementCount();
+        System.out.println("SQL-COUNT orders=" + page.content().size() + " statements=" + statements);
+        assertTrue(page.content().size() > 1, "cần nhiều hơn một đơn thì N+1 mới lộ ra");
+        assertTrue(page.content().stream().noneMatch(order -> order.items().isEmpty()));
+        // 1 câu lấy trang đơn + 1 câu lấy món của cả trang + 1 câu đếm tổng.
+        assertEquals(3, statements);
     }
 
     @Test void employeeCancellationKeepsConfirmationAndRollsBackIfSavingFails() {

@@ -13,12 +13,16 @@ import org.example.entity.Food;
 import org.example.repository.CategoryRepository;
 import org.example.repository.FoodRepository;
 import org.example.service.FoodService;
+import org.example.service.FoodUpdatedEvent;
+import org.example.service.Paging;
+import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.Test;
 
 class FoodServiceTest {
     private final FoodRepository foods = mock(FoodRepository.class);
     private final CategoryRepository categories = mock(CategoryRepository.class);
-    private final FoodService service = new FoodService(foods, categories);
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    private final FoodService service = new FoodService(foods, categories, events);
 
     private static FoodRequest request(String name) {
         return request(1L, name);
@@ -86,19 +90,56 @@ class FoodServiceTest {
 
     @Test void missingCategoryOrFoodIsNotFound() {
         assertError(BusinessException.Type.NOT_FOUND, "CATEGORY_NOT_FOUND", () -> service.createFood(request("Phở")));
-        assertError(BusinessException.Type.NOT_FOUND, "CATEGORY_NOT_FOUND", () -> service.getActiveFoods(9L));
+        assertError(BusinessException.Type.NOT_FOUND, "CATEGORY_NOT_FOUND", () -> service.getActiveFoods(9L, null));
         assertError(BusinessException.Type.NOT_FOUND, "FOOD_NOT_FOUND", () -> service.getFoodById(9L));
         assertError(BusinessException.Type.NOT_FOUND, "FOOD_NOT_FOUND", () -> service.deleteFood(9L));
         when(foods.findById(8L)).thenReturn(Optional.of(food(8, 3, "INACTIVE")));
         assertError(BusinessException.Type.NOT_FOUND, "FOOD_NOT_FOUND", () -> service.getFoodById(8L));
     }
 
-    @Test void searchEscapesLikeWildcardsAndRejectsBadKeywords() {
-        service.searchFoods(" 50%_off! ", null);
-        verify(foods).searchActive("50!%!_off!!", null);
+    @Test void shortKeywordFallsBackToEscapedLike() {
+        service.searchFoods(" % ", null, null);
+        verify(foods).searchActive("!%", null);
+        verify(foods, never()).searchActiveFullText(any(), any());
+    }
+
+    @Test void longerKeywordUsesFullTextPhraseAndStripsQuotes() {
+        when(categories.existsById(2L)).thenReturn(true);
+        service.searchFoods(" phở \"bò ", 2L, null);
+        verify(foods).searchActiveFullText("\"phở  bò\"", 2L);
+        verify(foods, never()).searchActive(any(), any());
+    }
+
+    @Test void searchRejectsBadKeywords() {
         for (String keyword : new String[]{null, " ", "x".repeat(101)}) {
-            assertError(BusinessException.Type.INVALID, "VALIDATION_ERROR", () -> service.searchFoods(keyword, null));
+            assertError(BusinessException.Type.INVALID, "VALIDATION_ERROR", () -> service.searchFoods(keyword, null, null));
         }
+    }
+
+    @Test void pagingSlicesResultsAndRejectsBadValues() {
+        when(foods.findActive(null)).thenReturn(List.of(food(1, 1, "ACTIVE"), food(2, 1, "ACTIVE"), food(3, 1, "ACTIVE")));
+        assertEquals(2, service.getActiveFoods(null, Paging.of(0, 2)).size());
+        assertEquals(1, service.getActiveFoods(null, Paging.of(1, 2)).size());
+        assertTrue(service.getActiveFoods(null, Paging.of(5, 2)).isEmpty());
+        assertEquals(3, service.getActiveFoods(null, Paging.of(null, null)).size());
+        assertNull(Paging.of(null, null));
+        for (Integer[] bad : new Integer[][]{{-1, 10}, {0, 0}, {0, 101}}) {
+            assertError(BusinessException.Type.INVALID, "VALIDATION_ERROR", () -> Paging.of(bad[0], bad[1]));
+        }
+    }
+
+    @Test void everyWriteAndStockChangePublishesFoodUpdatedEvent() {
+        var food = food(7, 5, "ACTIVE");
+        when(foods.findById(7L)).thenReturn(Optional.of(food));
+        when(categories.existsById(1L)).thenReturn(true);
+        when(foods.findAllById(any())).thenReturn(List.of(food));
+        when(foods.decrementStockIfAvailable(7L, 1)).thenReturn(1);
+        when(foods.incrementStock(7L, 1)).thenReturn(1);
+        service.reserveAll(java.util.Map.of(7L, 1));
+        service.releaseAll(java.util.Map.of(7L, 1));
+        service.updateFood(7L, request("Phở bò"));
+        service.deleteFood(7L);
+        verify(events, times(4)).publishEvent(new FoodUpdatedEvent(7L));
     }
 
     @Test void cartCanOnlyAddExistingActiveFood() {

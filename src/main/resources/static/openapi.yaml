@@ -138,12 +138,14 @@ paths:
       operationId: listActiveFoods
       summary: Xem danh sách món đang bán
       description: >-
-        Chỉ trả ACTIVE, kể cả món có tồn kho 0; sắp xếp id tăng dần, không phân
-        trang. categoryId không tồn tại trả 404 CATEGORY_NOT_FOUND; danh mục hợp
+        Chỉ trả ACTIVE, kể cả món có tồn kho 0; sắp xếp id tăng dần; phân trang tùy chọn
+        bằng page/size. Phản hồi có ETag và Cache-Control: public, max-age=30; gửi If-None-Match khớp thì nhận 304. categoryId không tồn tại trả 404 CATEGORY_NOT_FOUND; danh mục hợp
         lệ nhưng chưa có món ACTIVE trả 200 với mảng rỗng.
       security: []
       parameters:
         - $ref: '#/components/parameters/CategoryIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           $ref: '#/components/responses/FoodList'
@@ -191,8 +193,9 @@ paths:
       operationId: searchActiveFoods
       summary: Tìm món đang bán theo từ khóa
       description: >-
-        Tìm chuỗi con trong tên hoặc mô tả, không phân biệt hoa thường; q được trim.
-        Các ký tự %, _ và ! được escape, không là wildcard do client chỉ định.
+        Tìm cụm q trong tên hoặc mô tả, không phân biệt hoa thường; q được trim.
+        q từ 2 ký tự dùng FULLTEXT (ngram, khớp theo cụm); q 1 ký tự dùng LIKE với %, _ và ! được escape.
+        Phân trang tùy chọn bằng page/size; có ETag và Cache-Control như danh sách.
         Chỉ trả ACTIVE, kể cả tồn kho 0; id tăng dần, không phân trang. Kiểm tra q
         trước categoryId; q sai trả 400 VALIDATION_ERROR, danh mục không tồn tại
         trả 404 CATEGORY_NOT_FOUND, không có kết quả trả 200 với mảng rỗng.
@@ -206,6 +209,8 @@ paths:
             type: string
             minLength: 1
         - $ref: '#/components/parameters/CategoryIdQuery'
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/SizeQuery'
       responses:
         '200':
           $ref: '#/components/responses/FoodList'
@@ -683,6 +688,23 @@ components:
       schema:
         type: integer
         format: int64
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      description: Trang (từ 0). Bỏ cả page và size thì trả toàn bộ như cũ; chỉ có một tham số thì tham số kia lấy mặc định (page=0, size=20). page < 0 trả 400 VALIDATION_ERROR.
+      schema:
+        type: integer
+        minimum: 0
+    SizeQuery:
+      name: size
+      in: query
+      required: false
+      description: Số món mỗi trang, từ 1 đến 100 (mặc định 20 khi có page). Ngoài khoảng trả 400 VALIDATION_ERROR.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
     FoodIdPath:
       name: id
       in: path

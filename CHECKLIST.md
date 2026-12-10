@@ -7,8 +7,10 @@
   - Chạy test hồi quy để xác nhận các luồng đặt, xác nhận và hủy đơn vẫn đúng.
 
 - [ ] **2. Tăng tốc API đọc — Người 2**
-  - Thêm index, tìm kiếm `FULLTEXT` và phân trang. Dùng Caffeine, ETag và xóa cache khi món thay đổi.
-  - Sửa **N+1** ở danh sách đơn bằng cách lấy một trang đơn rồi tải chi tiết cả trang trong một lượt. So sánh **số câu SQL và P95** trước/sau.
+  - [x] Thêm index `(status, category_id)`, tìm kiếm `FULLTEXT` (ngram) và phân trang `page`/`size` tùy chọn cho `GET /api/foods` và `/api/foods/search`.
+  - [x] Dùng **Decorator** (`CachedFoodService`, Caffeine, TTL 30 giây) và **Observer** (`FoodUpdatedEvent`) để xóa cache khi món hoặc tồn kho thay đổi. Thêm `ETag` và `Cache-Control` cho GET công khai. Đã kiểm chứng trên MySQL 8.4, xem [kết quả](docs/phase2-results.md).
+  - [x] Sửa **N+1** ở danh sách đơn bằng cách lấy một trang đơn rồi tải chi tiết cả trang trong một lượt (`@BatchSize`).
+  - [ ] So sánh **số câu SQL và P95** trước/sau. Số câu SQL đã đo (trang 5 đơn: 7 → 3); P95 chờ script k6 của Người 1.
 
 - [ ] **3. Giữ đúng tồn kho khi nhiều khách đặt cùng lúc — Người 3**
   - Trừ tồn kho bằng `UPDATE` có điều kiện đủ hàng trong transaction tạo đơn.
