@@ -25,10 +25,19 @@ auth:
   private-key-file: ${AUTH_JWT_PRIVATE_KEY_FILE:.local/private.pem}
   public-key-file: ${AUTH_JWT_PUBLIC_KEY_FILE:.local/public.pem}
   ttl-seconds: ${AUTH_ACCESS_TOKEN_TTL_SECONDS:5400}
+  bcrypt:
+    cost: ${AUTH_BCRYPT_COST:10}
   login:
     email-limit: ${AUTH_LOGIN_EMAIL_LIMIT:10}
     ip-limit: ${AUTH_LOGIN_IP_LIMIT:100}
     window-seconds: ${AUTH_LOGIN_WINDOW_SECONDS:900}
+    instance-limit: ${AUTH_LOGIN_INSTANCE_LIMIT:20}
+    instance-window-seconds: ${AUTH_LOGIN_INSTANCE_WINDOW_SECONDS:1}
+    bulkhead:
+      threads: ${AUTH_LOGIN_BULKHEAD_THREADS:2}
+      queue-capacity: ${AUTH_LOGIN_BULKHEAD_QUEUE_CAPACITY:4}
+    breaker:
+      open-seconds: ${AUTH_LOGIN_BREAKER_OPEN_SECONDS:10}
 server:
   port: ${SERVER_PORT:8080}
 springdoc:

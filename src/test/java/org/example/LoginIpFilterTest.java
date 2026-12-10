@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LoginIpFilterTest {
     @Test void countsMalformedBodiesBeforeControllerAndDoesNotTrustForwardedIp() throws Exception {
-        var filter = new LoginIpFilter(new LoginRateLimiter(Clock.systemUTC(),10,100,900),new ObjectMapper());
+        var filter = new LoginIpFilter(new LoginRateLimiter(Clock.systemUTC(),10,100,900,1000,60),new ObjectMapper());
         var calls = new AtomicInteger();
         for (int i=0;i<101;i++) {
             var request = new MockHttpServletRequest("POST","/api/auth/token");
@@ -29,5 +29,30 @@ class LoginIpFilterTest {
             }
         }
         assertEquals(100,calls.get());
+    }
+
+    @Test void sharesInstanceQuotaAcrossIpsAndChecksIpFirst() throws Exception {
+        var filter = new LoginIpFilter(new LoginRateLimiter(Clock.systemUTC(), 10, 1, 900, 2, 60), new ObjectMapper());
+        var calls = new AtomicInteger();
+
+        assertEquals(200, submit(filter, "192.0.2.1", calls).getStatus());
+        assertEquals(429, submit(filter, "192.0.2.1", calls).getStatus());
+        assertEquals(200, submit(filter, "192.0.2.2", calls).getStatus());
+
+        var rejected = submit(filter, "192.0.2.3", calls);
+        assertEquals(429, rejected.getStatus());
+        assertEquals("60", rejected.getHeader("Retry-After"));
+        assertEquals("no-store", rejected.getHeader("Cache-Control"));
+        assertEquals("LOGIN_RATE_LIMITED", new ObjectMapper().readTree(rejected.getContentAsString()).path("code").asText());
+        assertEquals(2, calls.get());
+    }
+
+    private static MockHttpServletResponse submit(LoginIpFilter filter, String address, AtomicInteger calls) throws Exception {
+        var request = new MockHttpServletRequest("POST", "/api/auth/token");
+        request.setServletPath("/api/auth/token");
+        request.setRemoteAddr(address);
+        var response = new MockHttpServletResponse();
+        filter.doFilter(request, response, (r, s) -> calls.incrementAndGet());
+        return response;
     }
 }

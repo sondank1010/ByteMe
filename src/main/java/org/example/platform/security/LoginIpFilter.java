@@ -12,7 +12,7 @@ public final class LoginIpFilter extends OncePerRequestFilter {
         return !r.getMethod().equals("POST") || !r.getServletPath().equals("/api/auth/token");
     }
     @Override protected void doFilterInternal(HttpServletRequest r,HttpServletResponse s,FilterChain chain) throws ServletException,IOException {
-        try { limiter.ip(r.getRemoteAddr()); }
+        try { limiter.checkRequest(r.getRemoteAddr()); }
         catch(LoginRateLimiter.LimitExceeded e) {
             s.setStatus(429);s.setContentType("application/json");s.setHeader("Retry-After",Long.toString(e.retryAfter()));s.setHeader("Cache-Control","no-store");
             json.writeValue(s.getOutputStream(),new ApiError(429,"LOGIN_RATE_LIMITED","Vượt giới hạn đăng nhập.",r.getRequestURI()));return;

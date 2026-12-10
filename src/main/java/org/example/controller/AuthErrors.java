@@ -1,5 +1,6 @@
 package org.example.controller;
 
+import io.github.resilience4j.bulkhead.BulkheadFullException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -7,6 +8,7 @@ import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.example.service.AuthFailure;
 import org.example.service.DuplicateAccountException;
+import org.example.service.LoginStoreUnavailableException;
 import org.example.common.ApiError;
 import org.example.common.GlobalErrors;
 import org.example.platform.security.LoginRateLimiter;
@@ -34,5 +36,17 @@ public class AuthErrors {
     ResponseEntity<ApiError> quota(LoginRateLimiter.LimitExceeded e, HttpServletRequest r) {
         return ResponseEntity.status(429).header("Retry-After", Long.toString(e.retryAfter())).cacheControl(CacheControl.noStore())
             .body(new ApiError(429, "LOGIN_RATE_LIMITED", "Vượt giới hạn đăng nhập.", r.getRequestURI()));
+    }
+
+    @ExceptionHandler(BulkheadFullException.class)
+    ResponseEntity<ApiError> loginBusy(HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, "1").cacheControl(CacheControl.noStore())
+                .body(new ApiError(503, "LOGIN_BUSY", "Đăng nhập đang quá tải, vui lòng thử lại.", request.getRequestURI()));
+    }
+
+    @ExceptionHandler(LoginStoreUnavailableException.class)
+    ResponseEntity<ApiError> loginUnavailable(HttpServletRequest request) {
+        return GlobalErrors.error(request, 503, "LOGIN_UNAVAILABLE", "Tạm thời không thể đăng nhập, vui lòng thử lại.");
     }
 }

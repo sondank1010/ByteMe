@@ -3,19 +3,18 @@ package org.example.service;
 import java.util.UUID;
 import org.example.dto.*;
 import org.example.entity.AccountStatus;
-import org.example.repository.AccountRepository;
 import org.example.shared.api.AuthenticatedUser;
 import org.springframework.stereotype.Service;
 
 @Service
 public class LoginService {
-    private final AccountRepository repository;
+    private final LoginAccountLookup accounts;
     private final PasswordHasher passwords;
     private final TokenIssuer tokens;
     private final String dummyHash;
 
-    public LoginService(AccountRepository repository, PasswordHasher passwords, TokenIssuer tokens) {
-        this.repository = repository;
+    public LoginService(LoginAccountLookup accounts, PasswordHasher passwords, TokenIssuer tokens) {
+        this.accounts = accounts;
         this.passwords = passwords;
         this.tokens = tokens;
         this.dummyHash = passwords.hash(UUID.randomUUID().toString());
@@ -24,7 +23,7 @@ public class LoginService {
     public LoginResult login(LoginCommand command) {
         String email = AuthValidation.email(command.email());
         AuthValidation.password(command.password(), "password", 1);
-        var found = repository.findCredentialByEmail(email);
+        var found = accounts.findCredentialByEmail(email);
         boolean matched = passwords.matches(command.password(), found.map(AccountCredential::passwordHash).orElse(dummyHash));
         if (found.isEmpty() || !matched) throw new AuthFailure("INVALID_CREDENTIALS", "Email hoặc mật khẩu không chính xác.");
         AccountRecord user = found.get().account();

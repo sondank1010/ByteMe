@@ -16,13 +16,17 @@
   - Trừ tồn kho bằng `UPDATE` có điều kiện đủ hàng trong transaction tạo đơn.
   - Chạy kịch bản flash sale, đối chiếu số đơn thành công với lượng hàng đã trừ. Mục tiêu **0 đơn bán vượt tồn**. Hàng đợi tạo đơn là phần tùy chọn.
 
-- [ ] **4. Giữ API hoạt động khi quá tải hoặc có sự cố — Người 4**
-  - Dùng **Bulkhead** để tải login ít kéo chậm API khác, **Circuit Breaker** để login trả lỗi nhanh khi DB lỗi liên tiếp.
-  - Đặt **Nginx trước hai backend**, tắt thử một backend giữa lúc có tải và đo tỷ lệ request lỗi.
+- [x] **4. Giữ API hoạt động khi quá tải hoặc có sự cố — Người 4**
+  - [x] Dùng **Bulkhead** để cô lập tải login, trả `503 LOGIN_BUSY` khi pool và hàng đợi đầy.
+  - [x] Dùng **Circuit Breaker** để login trả nhanh `503 LOGIN_UNAVAILABLE` khi DB lỗi liên tiếp và tự phục hồi khi DB hoạt động lại.
+  - [x] Đặt **Nginx trước hai backend**, tắt thử một backend giữa lúc có tải và đo tỷ lệ request lỗi.
 
-- [ ] **5. Bảo vệ đăng nhập và kiểm tra bảo mật — Người 4**
-  - Rà soát **rate limit** cho login, đo chi phí CPU ở các mức BCrypt và chạy lại **ZAP** để đối chiếu cảnh báo bảo mật.
+- [x] **5. Bảo vệ đăng nhập và kiểm tra bảo mật — Người 4**
+  - [x] Cho phép cấu hình **BCrypt cost** và xác nhận tài khoản cũ vẫn đăng nhập được.
+  - [x] Đo chi phí CPU ở các mức BCrypt.
+  - [x] Bổ sung **rate limit tổng** cho login trên mỗi backend, giữ quota IP/email và trả `429` khi vượt hạn mức.
+  - [x] Chạy lại **ZAP** thụ động để đối chiếu cảnh báo bảo mật.
 
 - [ ] **6. Đo và chứng minh thay đổi — Người 1 + Người 4**
-  - **Người 1** thêm Actuator/Micrometer để đo CPU, kết nối DB và độ trễ từng API. Dùng Observer để ghi sự kiện đơn hàng. Chạy k6 trước/sau trên cùng cấu hình Kaggle CPU, lặp 3 lần và lưu CSV. Thêm **GitHub Actions** chạy test trên mỗi PR.
-  - **Người 4** viết **ADR và README** giải thích vì sao chọn từng giải pháp, dựa trên kết quả đo.
+  - [ ] **Người 1** thêm Actuator/Micrometer để đo CPU, kết nối DB và độ trễ từng API. Dùng Observer để ghi sự kiện đơn hàng. Chạy k6 trước/sau trên cùng cấu hình Kaggle CPU, lặp 3 lần và lưu CSV. Thêm **GitHub Actions** chạy test trên mỗi PR.
+  - [x] **Người 4** viết **ADR và README** giải thích lựa chọn và lưu [kết quả kiểm tra cục bộ](docs/phase2/role4-results.md).
