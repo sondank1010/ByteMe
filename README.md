@@ -98,6 +98,61 @@ docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYS
      $env:DB_URL="jdbc:mysql://localhost:3306/starter"; $env:DB_USERNAME="starter"; $env:DB_PASSWORD="local-development-only"; .\mvnw.cmd spring-boot:run
      ```
 
+<<<<<<< Updated upstream
+=======
+#### Cách 3: Chạy image từ GitHub Container Registry
+
+Mỗi lần push lên `master`, kể cả sau khi merge pull request, [GitHub Actions](.github/workflows/ci.yml) chạy toàn bộ test Maven, đóng gói `target/application.jar`, rồi build và đẩy image `ghcr.io/sondank1010/byteme` với tag `latest` và SHA đầy đủ của commit.
+
+Khi mở hoặc cập nhật PR, [workflow PR tests](.github/workflows/pr-tests.yml) chạy `./mvnw -B test` trên Java 21. Bộ test gồm unit test, kiểm tra kiến trúc và integration test MySQL 8.4 chạy qua Testcontainers.
+
+Sau khi workflow publish image thành công và đã chuẩn bị khóa JWT ở bước 1, chạy lệnh sau để tải backend và khởi động cùng MySQL. Với package riêng tư, đăng nhập trước bằng `docker login ghcr.io -u <github-user>` và nhập personal access token (classic) có quyền `read:packages`. [Tài liệu GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+
+Đặt `BYTEME_IMAGE` trong `.env` với tag `latest` hoặc SHA của commit.
+
+```dotenv
+BYTEME_IMAGE=ghcr.io/sondank1010/byteme:latest
+```
+
+```sh
+docker compose up --no-build --pull always -d
+```
+
+Khi quay lại build local theo cách 1, xóa dòng `BYTEME_IMAGE` để image local dùng tag `byteme:local`.
+
+#### Cấu hình đăng nhập
+
+`AUTH_BCRYPT_COST` mặc định là `10` và nhận giá trị từ `10` đến `16`. Để thử cost `11`, đặt `AUTH_BCRYPT_COST=11` trong `.env` rồi chạy `docker compose up -d`. Cost mới áp dụng cho mật khẩu tạo sau khi đổi. Tài khoản cũ vẫn đăng nhập được bằng hash đã lưu.
+
+`POST /api/auth/token` dùng pool riêng với `AUTH_LOGIN_BULKHEAD_THREADS=2` và `AUTH_LOGIN_BULKHEAD_QUEUE_CAPACITY=4` mặc định trên mỗi backend. Đặt hàng đợi bằng `0` để từ chối ngay khi mọi worker bận. Khi hết chỗ, API trả `503 LOGIN_BUSY` kèm `Retry-After: 1`.
+
+Circuit Breaker mở mạch sau 3 lỗi kết nối hoặc timeout DB liên tiếp khi tra tài khoản. Khi mạch mở, login trả `503 LOGIN_UNAVAILABLE` ngay. Sau `AUTH_LOGIN_BREAKER_OPEN_SECONDS` (mặc định `10`), một lượt tra thử quyết định có đóng mạch lại hay không.
+
+Mỗi backend còn giới hạn tổng số yêu cầu login theo `AUTH_LOGIN_INSTANCE_LIMIT` (mặc định `20`) trong mỗi cửa sổ `AUTH_LOGIN_INSTANCE_WINDOW_SECONDS` (mặc định `1` giây). API kiểm tra quota IP rồi quota tổng trước khi đọc JSON, sau đó kiểm tra quota email khi dữ liệu hợp lệ. Vượt quota trả `429 LOGIN_RATE_LIMITED` ngay kèm `Retry-After`.
+
+#### Cách 4: Chạy hai backend qua Nginx
+
+Sau khi chuẩn bị khóa JWT, dùng Docker Compose v2 có hỗ trợ `!reset`:
+
+```sh
+export SERVER_PORT=18080 DB_PORT=13306
+docker compose -p byteme-scale -f compose.yaml -f compose.scale.yaml up --build -d
+```
+
+Mở `http://127.0.0.1:18080/swagger-ui/index.html` hoặc đợi `/actuator/health` trả `UP`. Nginx là cổng HTTP duy nhất được publish. Hai backend dùng chung MySQL và cặp khóa JWT. Mỗi backend có bộ đếm login riêng.
+
+```sh
+python3 scripts/test-backend-failover.py --project byteme-scale --port 18080
+docker compose -p byteme-scale -f compose.yaml -f compose.scale.yaml down
+```
+
+Xem [quyết định kiến trúc Người 4](docs/phase2/adr-04-auth-and-availability.md) và [kết quả kiểm tra trước/sau](docs/phase2/role4-results.md).
+
+#### Đo hiệu năng
+
+Actuator mặc định mở `/actuator/health`. Đặt `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,metrics` khi chạy JVM để cho phép token `ADMIN` đọc `/actuator/metrics`. Các sự kiện tạo và chuyển trạng thái đơn xuất hiện trong log với tên `order_event` sau khi giao dịch commit. Xem [hướng dẫn benchmark pha 2 trên Kaggle CPU](kaggle/script/README.md#benchmark-pha-2-của-người-1).
+
+>>>>>>> Stashed changes
 ### Bước 3: Tài khoản thử nghiệm (Seed Accounts)
 Sau khi nạp `seed.sql`, hệ thống có sẵn các tài khoản với mật khẩu chung là **`ByteMeDemo!2026`**:
 - **ADMIN:** `admin@byteme.example` (thêm, sửa, ngừng kinh doanh món)

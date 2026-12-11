@@ -31,6 +31,11 @@ auth:
     window-seconds: ${AUTH_LOGIN_WINDOW_SECONDS:900}
 server:
   port: ${SERVER_PORT:8080}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
 springdoc:
   swagger-ui:
     # Swagger UI đọc OpenAPI viết tay thay vì tài liệu sinh tự động.

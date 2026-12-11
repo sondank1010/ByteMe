@@ -8,7 +8,15 @@ import org.example.dto.OrderDto;
 import org.example.dto.OrderPage;
 import org.example.entity.*;
 import org.example.repository.OrderRepository;
+<<<<<<< Updated upstream
+=======
+import org.example.service.order.OrderEvent;
+import org.example.service.order.OrderFactory;
+import org.example.service.order.OrderState;
+import org.example.service.order.OrderTypePolicy;
+>>>>>>> Stashed changes
 import org.example.shared.api.Role;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +37,7 @@ public class OrderService {
     private final CartService cartService;
     private final FoodService foodService;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
     // Checkout runs atomically.
     @Transactional
@@ -65,6 +74,7 @@ public class OrderService {
         Order saved = orders.save(order);
         // Clear the cart after saving.
         cartService.clearCart(customerId);
+        events.publishEvent(new OrderEvent(saved.getId(), null, saved.getStatus()));
         return OrderDto.fromEntity(saved);
     }
 
@@ -130,6 +140,7 @@ public class OrderService {
     }
 
     private Order moveTo(Order order, OrderStatus next, long actorId) {
+<<<<<<< Updated upstream
         Instant now = now();
         if (next == OrderStatus.CANCELLED) {
             // Restore reserved stock.
@@ -145,6 +156,16 @@ public class OrderService {
         // JPA persists changes at commit.
         order.setStatus(next);
         order.setUpdatedAt(now);
+=======
+        OrderStatus previous = order.getStatus();
+        if (!OrderState.transition(order, next, actorId, now())) throw invalidTransition();
+        if (OrderState.of(next).releasesStock()) {
+            Map<Long, Integer> reserved = new LinkedHashMap<>();
+            order.getItems().forEach(item -> reserved.merge(item.getFoodId(), item.getQuantity(), Integer::sum));
+            foodService.releaseAll(reserved);
+        }
+        events.publishEvent(new OrderEvent(order.getId(), previous, next));
+>>>>>>> Stashed changes
         return order;
     }
 

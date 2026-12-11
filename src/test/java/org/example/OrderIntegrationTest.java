@@ -9,8 +9,11 @@ import java.util.List;
 import java.util.Objects;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -113,6 +116,27 @@ class OrderIntegrationTest {
         assertEquals(16, db.queryForObject("SELECT COUNT(*) FROM order_items", Integer.class));
         assertEquals(originalStock, stock(1));
         assertEquals(originalCartItems, db.queryForObject("SELECT COUNT(*) FROM cart_items WHERE cart_id = 1", Integer.class));
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void orderEventsAreLoggedOnlyAfterCommit(CapturedOutput output) {
+        var order = service.create(CUSTOMER, dineIn());
+        assertTrue(output.getOut().contains("type=created order_id=" + order.id() + " previous_status=null status=PENDING"));
+
+        transactions.executeWithoutResult(status -> {
+            service.cancel(CUSTOMER, order.id());
+            assertFalse(output.getOut().contains("type=status_changed order_id=" + order.id()));
+            status.setRollbackOnly();
+        });
+        assertFalse(output.getOut().contains("type=status_changed order_id=" + order.id()));
+
+        service.confirm(EMPLOYEE, order.id());
+        service.updateStatus(EMPLOYEE, order.id(), OrderStatus.CANCELLED);
+        assertEquals(2, output.getOut().lines()
+                .filter(line -> line.contains("type=status_changed order_id=" + order.id() + " ")).count());
+        assertTrue(output.getOut().contains("previous_status=PENDING status=CONFIRMED"));
+        assertTrue(output.getOut().contains("previous_status=CONFIRMED status=CANCELLED"));
     }
 
     @Test void unavailableOrMissingFoodRollsBackEarlierReservations() {

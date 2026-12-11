@@ -25,6 +25,7 @@ public class SecurityConfiguration {
     @Bean @Order(2) SecurityFilterChain protectedApi(HttpSecurity http,ObjectMapper json) throws Exception {
         return http.csrf(csrf->csrf.disable()).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
           .authorizeHttpRequests(auth->auth.requestMatchers("/error", "/openapi.yaml","/swagger-ui.html","/swagger-ui/**", "/v3/api-docs/swagger-config", "/actuator/health", "/actuator/health/**").permitAll()
+              .requestMatchers("/actuator/metrics", "/actuator/metrics/**").hasRole("ADMIN")
               .requestMatchers(HttpMethod.GET, "/api/foods", "/api/foods/**").permitAll()
               .requestMatchers(HttpMethod.POST, "/api/foods").hasRole("ADMIN")
               .requestMatchers(HttpMethod.PUT, "/api/foods/*").hasRole("ADMIN")

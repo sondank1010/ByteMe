@@ -19,6 +19,7 @@ import org.example.entity.*;
 import org.example.repository.OrderRepository;
 import org.example.service.OrderService;
 import org.example.shared.api.Role;
+import org.springframework.context.ApplicationEventPublisher;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -36,7 +37,8 @@ class OrderServiceTest {
         orders = mock(OrderRepository.class);
         carts = mock(CartService.class);
         foods = mock(FoodService.class);
-        service = new OrderService(orders, carts, foods, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new OrderService(orders, carts, foods, Clock.fixed(NOW, ZoneOffset.UTC),
+                mock(ApplicationEventPublisher.class));
     }
 
     static CreateOrderRequest dineIn() {
@@ -124,9 +126,19 @@ class OrderServiceTest {
     }
 
     @Test void deliveryKeepsTrimmedRecipientAndBlankNoteBecomesNull() {
+<<<<<<< Updated upstream
         when(carts.getItemsForCheckout(4)).thenReturn(Map.of(1L, 1));
         when(foods.reserveStock(1, 1)).thenReturn(food(1, "Phở", "65000.00"));
         when(orders.save(any())).thenAnswer(call -> call.getArgument(0));
+=======
+        when(carts.lockItemsForCheckout(4)).thenReturn(Map.of(1L, 1));
+        when(foods.reserveAll(Map.of(1L, 1))).thenReturn(Map.of(1L, food(1, "Phở", "65000.00")));
+        when(orders.save(any())).thenAnswer(call -> {
+            Order order = call.getArgument(0);
+            order.setId(1010L);
+            return order;
+        });
+>>>>>>> Stashed changes
         var result = service.create(CUSTOMER, new CreateOrderRequest(OrderType.DELIVERY, null, " Khách ",
                 " 0900000004 ", " Địa chỉ ", PaymentMethod.BANK_TRANSFER, "  "));
         assertEquals("Khách", result.recipientName());
