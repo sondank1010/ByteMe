@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS `foods` (
     KEY `idx_foods_status_category` (`status`, `category_id`),
     -- Pha 2 (đọc): tìm kiếm FULLTEXT; ngram để khớp tiếng Việt không cần tách từ (token 2 ký tự).
     FULLTEXT KEY `ft_foods_name_description` (`name`, `description`) WITH PARSER ngram,
+    -- Pha 2 (đơn hàng): lưới an toàn ở DB, tồn kho không bao giờ âm dù code có lỗi hay sửa tay.
+    CONSTRAINT `ck_foods_stock_quantity` CHECK (`stock_quantity` >= 0),
     CONSTRAINT `fk_foods_category` FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
@@ -102,6 +104,10 @@ CREATE TABLE IF NOT EXISTS `orders` (
     `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     `updated_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     PRIMARY KEY (`id`),
+    -- Pha 2 (đơn hàng): danh sách đơn của khách, mới nhất trước (InnoDB tự nối id vào cuối index phụ).
+    KEY `idx_orders_user_created` (`user_id`, `created_at`),
+    -- Pha 2 (đơn hàng): hàng chờ của nhân viên lọc theo trạng thái, chỉ đọc các đơn đang xử lý.
+    KEY `idx_orders_status_created` (`status`, `created_at`),
     CONSTRAINT `fk_orders_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
     CONSTRAINT `fk_orders_confirmed_by` FOREIGN KEY (`confirmed_by`) REFERENCES `users` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
