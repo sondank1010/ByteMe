@@ -16,6 +16,7 @@ Thumbs.db
 .local/
 .venv/
 
-# Dataset Kaggle: tạo theo kaggle/script/README.md (bước 0), không commit
-kaggle/dataset/
+# Dataset dùng làm input cho notebook Kaggle được commit cùng repo.
+!kaggle/dataset/
+!kaggle/dataset/**
 __pycache__/
