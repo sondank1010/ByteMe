@@ -236,6 +236,8 @@ Client không gửi danh sách món hay đơn giá; hệ thống tự đọc t�
 
 ## 6. Kiểm thử
 
+### 6.1. Unit Test và Nghiệp vụ
+
 - **Unit & Architecture Test (không yêu cầu Docker):**
   ```sh
   ./mvnw test -Dtest="!*IntegrationTest,!DatabaseDesignTests"
@@ -252,9 +254,192 @@ Client không gửi danh sách món hay đơn giá; hệ thống tự đọc t�
   python -X utf8 scripts/test-endpoints.py
   ```
 
-- **Đo tải & Báo cáo bảo mật:**
-  - Kịch bản k6 trên Kaggle CPU: [kaggle/results/phase1-baseline/README.md](kaggle/results/phase1-baseline/README.md).
-  - Đánh giá OWASP ZAP & kiểm tra phân quyền BOLA: [docs/security-report.md](docs/security-report.md).
+### 6.2. Kiểm thử Kaggle về Chức năng Order / Checkout
+
+![alt text](image.png)
+
+- **Trước:** **chỉ 52 đơn ở flash sale và 50 đơn ở hot-row, dù hot-row có kho 1 triệu suất.** 97% request bị lỗi khóa.
+- **Sau:** flash sale bán đúng 200 suất, 1800 người còn lại "hết hàng". Hot-row tạo đủ 2000 đơn. Nguyên nhân quan trọng nhất là cải tiến UPDATE chạy ngay, trước INSERT, nên hết deadlock do khóa S chuyển thành X.
+
+```java
+// FoodService
+Food food = findFood(id);                                   // SELECT thường không khóa
+if (food.getStockQuantity() < quantity) throw INSUFFICIENT_STOCK;
+food.setStockQuantity(food.getStockQuantity() - quantity);  // chỉ đổi bộ nhớ
+```
+
+- Code cũ: Hibernate INSERT orders -> order_items trước có khóa ngoại fk_order_items_food → foods(id) đặt khóa S lên dòng món -> UPDATE foods SET stock_quantity = …, cần khóa độc quyền (X) trên chính những dòng đó. Các transaction chờ nhau nên bị deadlock.
+
+```java
+// FoodRepository
+ @Query("""
+            update Food f set f.stockQuantity = f.stockQuantity - :quantity
+            where f.id = :id and f.status = 'ACTIVE' and f.stockQuantity >= :quantity""")
+    int decrementStockIfAvailable(long id, int quantity);
+
+// FoodService.reservedAll():
+new TreeMap<>(quantities).forEach((id, quantity) -> {
+            if (foodRepository.decrementStockIfAvailable(id, quantity) == 0) throw insufficientStock(foods.get(id));
+        });
+```
+
+- Code mới:
+  - FoodService.decrementStockIfAvailable() (Update và Set stock khi stock >= ?, hệ thống dừng đúng khi hết suất). UPDATE khóa X trên dòng món 1 lập tức, Giao dịch khác muốn UPDATE cùng dòng phải đứng chờ, nhưng không deadlock vì nó chưa giữ khóa nào trên dòng đó.
+  - OrderService.create() gọi theo thứ tự lockItemsForCheckout() -> reverseAll (chạy UPDATE) -> orders.save (INSERT) -> clearCart(). Transaction lấy khoá X trên món ngay từ đầu, khi INSERT thì kiểm tra khoá ngoại vào dòng nó đang giữ không phải chờ, Transaction khác chỉ xếp hàng ở UPDATE không giữ khoá nào, tránh vòng chờ (deadlock).
+
+![alt text](image-1.png)
+
+- Hot-row (Bán đủ hàng) giảm mạnh: code cũ tổng thông lượng cao hơn nhưng làm được ít việc hơn, chủ yếu thông lượng cao là do phản hồi phần lớn deadlock (Code cũ chỉ tạo được ~ 50 đơn, code hiện tại tạo đủ.)
+
+![alt text](image-3.png)
+
+- Nguyên nhân:
+  - Code cũ: 
+<Br> FoodService.reserveStock() (findFood(id) -> setStockQuantity(food.getStockQuantity() - quantity);) trừ kho trong Java mà chưa gửi UPDATE xuống DB. 
+<br> OrderService.create(): save(order) chạy INSERT order_items -> khoá ngoại tới bảng foods -> MySQL đặt khoá chia sẻ lên dòng món 1 -> transaction chờ nhau, deadlock.
+
+  - Code mới: 
+  <br> FoodRepository.decrementStockIfAvailable() trừ kho bằng UPDATE gửi xuống DB ngay.
+  <br> OrderService.create() trừ kho (reserveAll() trước) rồi mới INSERT đơn (orders.save).
+
+- Giao dịch giữ khoá món 1 ngay từ đầu, các giao dịch khác chỉ xếp hàng chờ, không còn deadlock và tất cả đơn được tạo. Đổi lại mất thời gian xử lý tất cả đơn nên req/s code mới thấp hơn code cũ.
+
+- Flash sale: Bản cũ chỉ 50 đơn thành công còn lại deadlock. Bản mới đúng 200 suất flash sale bán được thành công. 
+  - Code cũ: Nhánh hết hàng trobg FoodService.reserveStock(): if (food.getStockQuantity() < quantity) throw INSUFFICIENT_STOCK; - nhưng nhánh không được chạy tới vì mới bán được 50 suất phần lớn các request đã chết do deadlock.
+
+  - Code mới: FoodRepository có điều kiện stockQuantity >= :quantity trong UPDATE. FoodService.reservedAll() nếu UPDATE trả về 0 dòng thì ném lỗi INSUFFICIENT_STOCK và dừng ngay.
+
+
+- Tác dụng của Hàng đợi Producer-Consumer (checkoutQueue): Flash sale có hàng đợi nhanh hơn. 
+  - Flash Sale: Không Queue, 50 giao dịch chen nhau chờ khoá cho món 1. Có Queue, 8 giao dịch chạy cùng lúc, ít chen lấn nên 1800 request hết hàng được phản hồi nhanh hơn.
+  - Hot-row: Có hàng đợi chậm hơn phần nhỏ, vì mọi đơn phải đi lần lượt qua dòng món 1.
+  - Code cũ: OrderController.create() gọi thẳng orderService.create(...).
+  - Code mới: 
+  <br> OrderController gọi checkOut.submit(...), application.yml enable hàng đợi và workers: 8.
+  <br> CheckoutQueue: Tạo 8 thread worker -> Đưa request vào hàng đợi (queue.offer(command)) -> command.result.get(...) thread nhận request đứng chờ kết quả -> 1 trong 8 worker lấy request ra theo thứ tự FIFO - queue.take() -> result.complete(...) báo kết quả và đánh thức thread đang chờ -> OrderService.create().
+
+
+![alt text](image-5.png)
+
+- Flash Sale. 
+  - Code cũ có p95 như nhau cả flash-sale và hot-row (deadlock quyết định). Nguyên nhân deadlock tương tự do INSERT trước UPDATE như trên.
+
+  - Code mới p95 cao hơn do phục vụ thật thay vì phần lớn báo lỗi, tạo ra việc xếp hàng (UPDATE tại FoodRepository.decrementStockIfAvailable() như trên). Hàm OrderService.create() có @Transactional, khoá X được giữ và save(), clearCart() tới khi commit. Khi kho hết, ném Insufficient_Stock và 1800 người đến sau không phải chờ lâu.
+
+- Hot-row: Hàng đợi phục vụ đúng thứ tự đến (FIFO), request đến cuối phải đợi nên thời gian p95 cao hơn so với flash-sale.
+
+
+### 6.3. Hiệu năng đọc (menu, tìm kiếm, cache)
+
+## 1. Kết quả
+
+![Biểu đồ P95 của bốn route đọc: before, after tắt cache, after bật cache](images/nguoi2-p95.png)
+
+| P95 (ms) | Before | After, cache OFF | After, cache ON | Giảm so với before |
+|---|---:|---:|---:|---:|
+| Menu | 4 118 | 3 707 | 1 355 | 67% |
+| Menu pagination | 4 120 | 3 284 | 992 | 76% |
+| Tìm kiếm | 3 632 | 2 508 | 857 | 76% |
+| Danh sách đơn | 4 186 | 2 417 | 1 349 | 68% |
+
+Cách đọc:
+
+- **before → cache OFF:** phần giảm nhờ các thay đổi khác ngoài cache (pagination, FULLTEXT, N+1).
+- **cache OFF → cache ON:** phần giảm nhờ cache, vì hai lần này chạy cùng một jar.
+- Jar after gồm cả công việc của các bạn khác trong nhóm, nên mức giảm so với before không chỉ là của phần này.
+
+## 2. Các phần đã làm
+
+### 2.1. Cache cho menu và tìm kiếm (Decorator)
+
+**Vấn đề:** menu gần như không đổi, nhưng mỗi request đều query MySQL.
+
+**Cách làm:** `CachedFoodService` bọc ngoài `FoodService`, cả hai cùng implement `FoodCatalog`. Cache hit thì trả luôn, cache miss thì gọi `FoodService` rồi lưu lại. `FoodService` không phải biết gì về cache.
+
+```java
+// service/CachedFoodService.java, dòng 47
+return lists.get(new ListKey(null, categoryId, paging), k -> delegate.getActiveFoods(categoryId, paging));
+```
+
+- Cache Caffeine, tối đa 1000 mục, TTL 30 giây (dòng 40–41).
+- Cấu hình trong `application.yml`, dòng 48–54. Tắt bằng `FOOD_CACHE_ENABLED=false`.
+
+**Kết quả:** khi bật cache, P95 của menu giảm thêm 63% (3 707 → 1 355 ms).
+
+### 2.2. Xóa cache đúng lúc (Observer)
+
+**Vấn đề:** cache nhanh nhưng không được trả giá hoặc tồn kho cũ.
+
+**Cách làm:** khi món hoặc tồn kho thay đổi, `FoodService` publish `FoodUpdatedEvent`. `CachedFoodService` nghe event và invalidate cache.
+
+```java
+// service/CachedFoodService.java, dòng 77–80
+@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+public void onFoodUpdated(FoodUpdatedEvent event) {
+    lists.invalidateAll();
+    byId.invalidateAll();
+}
+```
+
+`AFTER_COMMIT` nghĩa là chỉ xóa sau khi dữ liệu đã lưu thật. Nếu xóa trước, một request chen vào có thể cache lại bản cũ.
+
+### 2.3. Pagination
+
+**Vấn đề:** script k6 gọi `?page=0&size=50`, nhưng bản cũ bỏ qua hai tham số này và trả đủ 5000 món.
+
+**Cách làm:** thêm `Paging` (`service/Paging.java`). Không truyền `page` và `size` thì vẫn trả toàn bộ như cũ (backward compatible).
+
+**Kết quả:** tắt cache đã giảm 20% (4 120 → 3 284 ms) vì response nhỏ hơn. Bật cache còn 992 ms.
+
+**Giới hạn:** đang cắt trang in-memory sau khi query, nên giảm kích thước response chứ chưa giảm việc của MySQL.
+
+### 2.4. Tìm kiếm bằng FULLTEXT
+
+**Vấn đề:** `LIKE '%pho%'` có dấu `%` ở đầu nên index thông thường không dùng được.
+
+**Cách làm:** thêm FULLTEXT index với parser ngram (`db/schema.sql`, dòng 60) và query bằng `MATCH ... AGAINST` (`FoodRepository.java`, dòng 29). Từ khóa 1 ký tự vẫn dùng `LIKE`.
+
+```java
+// service/FoodService.java, dòng 59
+List<Food> found = term.length() >= FULLTEXT_MIN_LENGTH
+        ? foodRepository.searchActiveFullText(phrase(term), categoryId)
+        : foodRepository.searchActive(escapeLike(term), categoryId);
+```
+
+**Kết quả:** tắt cache giảm 31% (3 632 → 2 508 ms), bật cache còn 857 ms. Script k6 tìm lặp lại từ khóa `pho` nên cache hit rất cao; với từ khóa mới, mức giảm sẽ gần cột cache OFF hơn.
+
+### 2.5. Sửa N+1 ở danh sách đơn
+
+**Vấn đề:** `items` được lazy load, nên mỗi đơn lại thêm một query lấy món.
+
+**Cách làm:** thêm một dòng vào `entity/Order.java` (dòng 75) để Hibernate gom món của nhiều đơn vào một query `IN (...)`.
+
+```java
+@OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
+@OrderBy("id")
+@BatchSize(size = 100)
+```
+
+![Số query khi lấy 5 đơn giảm từ 7 xuống 3; request có ETag trả 304 thay vì 200](images/nguoi2-query-etag.png)
+
+**Kết quả:** 5 đơn giảm từ 7 query xuống 3 query (test `OrderIntegrationTest.orderListLoadsItemsOfTheWholePageInOneQuery`). P95 giảm 42% ngay khi tắt cache (4 186 → 2 417 ms).
+
+Route này không có cache. Nó vẫn nhanh thêm khi bật cache (2 417 → 1 349 ms) vì k6 gửi 4 request cùng lúc: ba request kia nhẹ đi nên request này ít phải tranh tài nguyên hơn.
+
+`Order.java` là file của Người 3, cần báo cho bạn đó biết.
+
+### 2.6. ETag và 304 Not Modified
+
+Server tính hash của nội dung trả về làm ETag (`FoodController.java`, quanh dòng 75). Trình duyệt hỏi lại kèm ETag, nếu dữ liệu chưa đổi thì server chỉ trả `304`, không gửi lại body.
+
+Trong lần chạy Kaggle của nhóm, `200` mất khoảng 120 ms và `304` mất khoảng 80 ms (một request lẻ, không phải P95).
+
+## 3. Cách đo
+
+- Kaggle 4 CPU, 5000 món, 50 VU, 3 vòng mỗi biến thể, lấy median.
+- Ba biến thể: jar before; jar after với cache tắt; jar after với cache bật.
+- Nguồn số liệu P95: `read_only_ab_results.csv` trong notebook Kaggle.
+
 
 ---
 
@@ -265,4 +450,6 @@ Client không gửi danh sách món hay đơn giá; hệ thống tự đọc t�
 | **Kiến trúc hệ thống** | [docs/architecture-single-restaurant.md](docs/architecture-single-restaurant.md) | Phân tầng theo nhiệm vụ, sequence diagrams tạo đơn & hủy đơn, quy tắc transaction |
 | **Thiết kế CSDL** | [docs/database-design.md](docs/database-design.md) | Schema 7 bảng MySQL, khóa ngoại, chỉ mục, snapshot giá và múi giờ UTC |
 | **Đặc tả Use Cases** | [docs/Project KTPM.md](<docs/Project KTPM.md>) | Đặc tả chi tiết 18 use cases (UC01–UC18), actors, điều kiện tiên quyết và mã lỗi |
-| **Báo cáo Bảo mật** | [docs/security-report.md](docs/security-report.md) | Kết quả quét lỗ hổng OWASP ZAP và kiểm thử phân quyền BOLA |
+---
+
+
