@@ -283,13 +283,13 @@ Client không gửi danh sách món hay đơn giá; hệ thống tự đọc t�
 - **Sau:** flash sale bán đúng 200 suất, 1800 người còn lại hết hàng; Hot-row tạo đủ 2000 đơn. Nguyên nhân quan trọng nhất là cải tiến UPDATE chạy ngay trước INSERT, hết deadlock khi khóa S chuyển thành X.
 
 ```java
-// FoodService
+// FoodService cũ
 Food food = findFood(id);                                   // SELECT thường không khóa
 if (food.getStockQuantity() < quantity) throw INSUFFICIENT_STOCK;
 food.setStockQuantity(food.getStockQuantity() - quantity);  // chỉ đổi bộ nhớ
 ```
 
-- Code cũ: Hibernate INSERT orders -> order_items trước có khóa ngoại fk_order_items_food → foods(id) đặt khóa S lên dòng món -> UPDATE foods SET stock_quantity = …, cần khóa độc quyền (X) trên chính những dòng đó. Các transaction chờ nhau nên bị deadlock.
+- Code cũ: Hibernate INSERT orders -> order_items trước có khóa ngoại fk_order_items_food → foods(id) đặt khóa S lên dòng món, clearCart() gọi saveAndFlush() -> UPDATE foods SET stock_quantity = …, cần khóa độc quyền (X) trên chính những dòng đó. Các transaction chờ nhau nên bị deadlock.
 
 ```java
 // FoodRepository
@@ -298,7 +298,7 @@ food.setStockQuantity(food.getStockQuantity() - quantity);  // chỉ đổi bộ
             where f.id = :id and f.status = 'ACTIVE' and f.stockQuantity >= :quantity""")
     int decrementStockIfAvailable(long id, int quantity);
 
-// FoodService.reservedAll():
+// FoodService.reserveAll():
 new TreeMap<>(quantities).forEach((id, quantity) -> {
             if (foodRepository.decrementStockIfAvailable(id, quantity) == 0) throw insufficientStock(foods.get(id));
         });
@@ -306,7 +306,7 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
 
 - Code mới:
   - FoodService.decrementStockIfAvailable() (Update và Set stock khi stock >= ?, hệ thống dừng đúng khi hết suất). 
-  - OrderService.create() gọi theo thứ tự lockItemsForCheckout() -> reverseAll (chạy UPDATE) -> orders.save (INSERT) -> clearCart(). Transaction lấy khoá X trên món ngay từ đầu, khi INSERT thì kiểm tra khoá ngoại vào dòng nó đang giữ không phải chờ, Transaction khác chỉ xếp hàng ở UPDATE không giữ khoá nào, tránh vòng chờ (deadlock).
+  - OrderService.create() gọi theo thứ tự lockItemsForCheckout() -> reserveAll (chạy UPDATE) -> orders.save (INSERT) -> clearCart(). Transaction lấy khoá X trên món ngay từ đầu, khi INSERT thì kiểm tra khoá ngoại vào dòng nó đang giữ không phải chờ, Transaction khác chỉ xếp hàng ở UPDATE không giữ khoá nào, tránh vòng chờ (deadlock).
 
 #### Thông lượng
 
@@ -338,8 +338,8 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
   - Hot-row: Có hàng đợi chậm hơn phần nhỏ, vì mọi đơn phải đi lần lượt qua dòng món 1.
   - Code cũ: OrderController.create() gọi thẳng orderService.create(...).
   - Code mới: 
-  <br> OrderController gọi checkOut.submit(...), application.yml enable hàng đợi và workers: 8.
-  <br> CheckoutQueue: Tạo 8 thread worker -> Đưa request vào hàng đợi (queue.offer(command)) -> command.result.get(...) thread nhận request đứng chờ kết quả -> 1 trong 8 worker lấy request ra theo thứ tự FIFO - queue.take() -> result.complete(...) báo kết quả và đánh thức thread đang chờ -> OrderService.create().
+  <br> OrderController gọi checkOutQueue.submit(...), application.yml enable hàng đợi và workers: 8.
+  <br> CheckoutQueue: Tạo 8 thread worker -> Đưa request vào hàng đợi (queue.offer(command)) -> command.result.get(...) thread nhận request đứng chờ kết quả -> 1 trong 8 worker lấy request ra theo thứ tự FIFO queue.take() -> OrderService.create() -> result.complete(...) báo kết quả đánh thức thread đang chờ.
 
 #### Kết quả p95
 
@@ -350,7 +350,7 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
 
   - Code mới p95 cao hơn do phục vụ thật thay vì phần lớn báo lỗi, tạo ra việc xếp hàng (UPDATE tại FoodRepository.decrementStockIfAvailable() như trên). Hàm OrderService.create() có @Transactional, khoá X được giữ và save(), clearCart() tới khi commit. Khi kho hết, ném Insufficient_Stock và 1800 người đến sau không phải chờ lâu.
 
-- Hot-row: Hàng đợi phục vụ đúng thứ tự đến (FIFO), request đến cuối phải đợi nên thời gian p95 cao hơn so với flash-sale.
+- Hot-row: cả 2000 request đều là đơn thật và phải đi lần lượt qua cùng một dòng món nên thời gian p95 cao hơn so với flash-sale 1800 request phản hồi hết hàng.
 
 
 ### 6.3. Hiệu năng đọc (menu, tìm kiếm, cache)
@@ -448,7 +448,7 @@ List<Food> found = term.length() >= FULLTEXT_MIN_LENGTH
 
 - Chạy trên một database riêng byteme_resilience, mỗi cấu hình 3 vòng.
 
-#### Circuit Breaker lượt thứ 4 nhanh hơn
+#### Circuit Breaker lượt 4 nhanh hơn
 
 ![alt text](image-6.png)
 
@@ -456,7 +456,7 @@ List<Food> found = term.length() >= FULLTEXT_MIN_LENGTH
 - Code cũ: var found = repository.findCredentialByEmail(email);
 - Code mới: return breaker.executeSupplier(() -> accounts.findCredentialByEmail(email));
 
-#### Bulkhead: MySQL chạy login liên tục
+#### Bulkhead: login cùng lúc
 
 ![alt text](image-7.png)
 
