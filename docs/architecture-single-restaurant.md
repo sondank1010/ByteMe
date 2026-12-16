@@ -5,13 +5,13 @@
 Mã nguồn được tổ chức theo nhiệm vụ của từng tầng kỹ thuật; các quy tắc phân tầng được `src/test/java/org/example/ArchitectureTest.java` (ArchUnit) kiểm tra tự động.
 | Tầng | Package | Trách nhiệm | Được phép phụ thuộc |
 | --- | --- | --- | --- |
-| Bảo mật | `config.SecurityConfiguration`, `platform.security` | Xác thực JWT, phân quyền endpoint theo vai trò, giới hạn đăng nhập | Spring Security |
+| Bảo mật | `config.SecurityConfiguration`, `platform.security` | Xác thực JWT, phân quyền endpoint theo vai trò, giới hạn đăng nhập (`LoginIpFilter`/`LoginRateLimiter`), Bulkhead cho đăng nhập (`LoginBulkhead`), Circuit Breaker khi đọc tài khoản (`CircuitBreakingLoginLookup`) | Spring Security, Resilience4j |
 | API / Web | `controller`, `dto` | Tiếp nhận và điều hướng HTTP/JSON request, `@Valid` kiểm tra dữ liệu đầu vào, bóc tách `CurrentUser` | Service, DTO, entity enum, `shared.api`, Spring Web |
 | Nghiệp vụ | `service` | Quy tắc nghiệp vụ, ranh giới transaction (`@Transactional`), ném lỗi nghiệp vụ (`BusinessException` ở Food/Cart/Order; `AuthFailure`, `DuplicateAccountException`, `AccountPersistenceException` ở Auth) | Repository, Entity, DTO, các Service khác. **Không** import Spring Web/HTTP, Servlet, Spring Data, JDBC, JPA, Hibernate |
 | Truy cập dữ liệu | `repository`, `entity` | Spring Data JPA (CRUD, custom query, `CartRepository.saveChanges`), ánh xạ thực thể CSDL | JPA/Hibernate, MySQL |
 | Dùng chung | `common`, `shared.api` | `BusinessException`, `CurrentUser`, `ApiError`, `GlobalErrors`; `AuthenticatedUser`, `Role` | — |
 
-Lỗi nghiệp vụ: service của Food/Cart/Order ném `BusinessException(type, code, message)`; `GlobalErrors` đổi `INVALID/FORBIDDEN/NOT_FOUND/CONFLICT` thành 400/403/404/409 với body `{status, code, message, path, fieldErrors}`. Auth giữ handler riêng `AuthErrors` cho `AuthFailure` và `DuplicateAccountException`.
+Lỗi nghiệp vụ: service của Food/Cart/Order ném `BusinessException(type, code, message)`; `GlobalErrors` đổi `INVALID/FORBIDDEN/NOT_FOUND/CONFLICT/UNAVAILABLE` thành 400/403/404/409/503 với body `{status, code, message, path, fieldErrors}` (503 dùng cho `CHECKOUT_BUSY`). Auth giữ handler riêng `AuthErrors` cho `AuthFailure`, `DuplicateAccountException`, giới hạn đăng nhập (`429 LOGIN_RATE_LIMITED`), Bulkhead đầy (`503 LOGIN_BUSY`) và Circuit Breaker mở hoặc mất kết nối DB (`503 LOGIN_UNAVAILABLE`).
 
 ## Sơ đồ kiến trúc
 
@@ -22,7 +22,7 @@ flowchart TB
     Client -->|"HTTP / JSON"| Security
     Docs -.-> Client
 
-    Security["Spring Security filter chain<br/>JWT RS256 + phân quyền theo vai trò<br/>LoginIpFilter cho /api/auth/token"]
+    Security["Spring Security filter chain<br/>JWT RS256 + phân quyền theo vai trò<br/>LoginIpFilter (giới hạn theo IP và theo instance) cho /api/auth/token"]
 
     subgraph App["Ứng dụng Spring Boot — Kiến trúc phân tầng (Package-by-Layer)"]
         direction TB
@@ -35,9 +35,12 @@ flowchart TB
 
         subgraph Services["Tầng Nghiệp vụ: org.example.service"]
             AuthCore["RegisterService / LoginService / AuthValidation"]
+            FoodCache["CachedFoodService (FoodCatalog)<br/>Decorator + cache Caffeine"]
             FoodCore["FoodService"]
             CartCore["CartService"]
+            Queue["CheckoutQueue<br/>Command + Producer–Consumer"]
             OrderCore["OrderService"]
+            OrderRules["service.order: OrderState (State),<br/>OrderTypePolicy (Strategy), OrderFactory"]
         end
 
         subgraph Repositories["Tầng Dữ liệu: org.example.repository"]
@@ -52,15 +55,22 @@ flowchart TB
             DtoModel["FoodDto, CartDto, OrderDto, LoginRequest, RegisterRequest..."]
         end
 
-        Platform["platform: BCryptPasswordHasher, LocalRsaTokenIssuer, LoginRateLimiter"]
+        Platform["platform: BCryptPasswordHasher, LocalRsaTokenIssuer, LoginRateLimiter,<br/>LoginBulkhead, CircuitBreakingLoginLookup"]
         Common["common: BusinessException, GlobalErrors, CurrentUser"]
 
         Controllers --> Services
         Services --> Repositories
         Services --> DtoModel
         Repositories --> EntityModel
-        AuthCore -.->|"PasswordHasher / TokenIssuer"| Platform
+        AuthAPI -->|"login qua Bulkhead"| Platform
+        AuthCore -.->|"PasswordHasher / TokenIssuer / LoginAccountLookup"| Platform
+        FoodAPI --> FoodCache
+        FoodCache -->|"cache miss"| FoodCore
+        FoodCore -.->|"FoodUpdatedEvent → xóa cache sau commit"| FoodCache
         CartCore -->|"getAvailableFood, findByIds"| FoodCore
+        OrderAPI -->|"POST /api/orders"| Queue
+        Queue -->|"worker gọi create"| OrderCore
+        OrderCore --> OrderRules
         OrderCore -->|"lockItemsForCheckout, clearCart"| CartCore
         OrderCore -->|"reserveAll, releaseAll"| FoodCore
     end
@@ -77,7 +87,7 @@ Quy tắc ranh giới phân tầng:
 
 - `CartItem` chỉ lưu `foodId`; Cart lấy thông tin món để hiển thị qua `FoodService.findByIds` và kiểm tra món còn bán qua `FoodService.getAvailableFood`.
 - `OrderItem` chỉ lưu `foodId` cùng snapshot `foodName`/`unitPrice`; Order không phụ thuộc entity `Food`.
-- Controller chỉ gọi qua Service; không bao giờ gọi trực tiếp Repository. Service không phụ thuộc Controller.
+- Controller chỉ gọi qua Service; không bao giờ gọi trực tiếp Repository. Service không phụ thuộc Controller. Riêng đăng nhập: `AuthController` gọi `LoginBulkhead` (platform), lớp này chạy `LoginService` trong pool giới hạn.
 
 ## Sequence UC13 — Tạo đơn hàng
 
@@ -164,6 +174,18 @@ Các hạn chế ghi nhận ở phase 1 và cách phase 2 xử lý (số đo tr�
 Thứ tự khóa của mọi transaction ghi: `carts` → `foods` (id tăng dần) → insert `orders`/`order_items`; đổi trạng thái: `orders` → `foods` (id tăng dần). Không có chu trình nên không deadlock giữa các luồng này.
 
 Ràng buộc UNIQUE vẫn còn: hai lần thêm món đầu tiên đồng thời cùng tạo giỏ thì request vi phạm `carts.user_id` nhận `409 CONFLICT`.
+
+### Phase 2: đọc thực đơn và đăng nhập
+
+| Vấn đề | Phase 2 |
+| --- | --- |
+| Mỗi lượt xem thực đơn đều truy vấn MySQL | `CachedFoodService` (Decorator của `FoodCatalog`) cache Caffeine cho danh sách, chi tiết và tìm kiếm món; TTL `food.cache.ttl-seconds` (30 giây), tối đa `food.cache.max-entries` (1000). Ghi món/tồn kho phát `FoodUpdatedEvent`, cache bị xóa sau commit |
+| Client tải lại thực đơn không đổi | `GET /api/foods`, `/api/foods/{id}`, `/api/foods/search` trả `ETag` (SHA-256 của nội dung) và `Cache-Control: public, max-age=30`; `If-None-Match` khớp thì trả `304` không body |
+| Danh sách món trả toàn bộ | `page`/`size` tùy chọn (mặc định size 20, tối đa 100); không gửi cả hai thì vẫn trả đủ danh sách |
+| Tìm kiếm `LIKE '%kw%'` quét bảng | FULLTEXT ngram cho từ khóa từ 2 ký tự; 1 ký tự vẫn dùng `LIKE` |
+| Nhiều lượt đăng nhập cùng băm BCrypt làm nghẽn CPU | `LoginBulkhead`: `auth.login.bulkhead.threads` (2) luồng + hàng chờ `queue-capacity` (4); đầy thì `503 LOGIN_BUSY` (Retry-After 1) |
+| MySQL dừng làm đăng nhập treo tới timeout | `CircuitBreakingLoginLookup`: 3 lần lỗi kết nối DB liên tiếp thì mở mạch `auth.login.breaker.open-seconds` (10 giây), trả ngay `503 LOGIN_UNAVAILABLE`; hết thời gian thử lại 1 lượt |
+| Đăng nhập dồn vào một instance | Thêm giới hạn theo instance (`auth.login.instance-limit` lượt / `instance-window-seconds`), vượt trả `429 LOGIN_RATE_LIMITED` |
 
 ## Sequence hủy đơn (UC15, UC17)
 

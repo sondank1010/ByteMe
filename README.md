@@ -86,12 +86,17 @@ setfacl -m u:10001:r-- .local/docker-keys/private.pem .local/docker-keys/public.
 
 #### Cách 1: Sử dụng Docker Compose (Khuyên dùng)
 ```sh
-# Khởi chạy MySQL và Backend
+# Khởi chạy MySQL và Backend (Hoặc nhấn thủ công trên Docker Desktop)
 docker compose up --build -d
 
 # Nạp dữ liệu mẫu vào MySQL (chạy một lần)
 docker compose exec mysql sh -c 'mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" < /opt/byteme/seed.sql'
 ```
+
+- Mở http://localhost:8080/swagger-ui/index.html và có thể thực hiện mẫu:
+  - Login an.customer@byteme.example / ByteMeDemo!2026 → Authorize.
+  - Xem món → xem giỏ → POST /api/orders (DELIVERY).
+
 
 #### Cách 2: Chạy trực tiếp trên máy host (Local JVM)
 1. Chạy riêng container MySQL:
@@ -254,12 +259,28 @@ Client không gửi danh sách món hay đơn giá; hệ thống tự đọc t�
   python -X utf8 scripts/test-endpoints.py
   ```
 
-### 6.2. Kiểm thử Kaggle về Chức năng Order / Checkout
+### 6.2. Kiểm thử tải Kaggle về Nghiệp vụ Order - Checkout
+
+#### Đầu vào Kiểm thử
+
+- Link kiểm thử Kaggle: https://www.kaggle.com/code/phanbth/sondank14120901e0d676 
+- Dataset Kaggle gồm 4 file:
+  - application-before.jar: bản build của code cũ;
+  - application-after.jar: bản build của code hiện tại;
+  - schema.sql và seed.sql: tạo bảng và dữ liệu mẫu, dùng chung cho cả hai bản.
+- Máy chạy: Kaggle CPU với 4 nhân, 31 GB RAM, không dùng GPU. Cấu hình server 200 thread Tomcat, pool kết nối DB 50.
+- Dữ liệu chuẩn bị (được chạy lại trước mỗi lượt đo): Dữ liệu mẫu từ seed.sql, thêm 5.000 món (Cứ 10 món có 1 món tên "pho benchmark …" để phục vụ bài đo tìm kiếm).
+  - 2.300 khách hàng: 2.000 khách tham gia đo (id từ 100000); 300 khách chỉ dùng để làm nóng server, không tính vào kết quả.
+  - Giỏ hàng có sẵn: mỗi khách đo có món 1 (món nóng) và món 5 (món phụ, kho 1 triệu); khách làm nóng chỉ có món 2.
+  - Token JWT được sinh sẵn cho từng khách và một nhân viên, để bài đo không phải gọi API đăng nhập.
+- Kịch bản Checkout/Flash: 2.000 khách, mỗi khách gửi 1 request đặt hàng (đơn DELIVERY), k6 chạy 200 request cùng lúc, 2 trường hợp và 3 bản code.
+
+#### Tạo đơn
 
 ![alt text](image.png)
 
-- **Trước:** **chỉ 52 đơn ở flash sale và 50 đơn ở hot-row, dù hot-row có kho 1 triệu suất.** 97% request bị lỗi khóa.
-- **Sau:** flash sale bán đúng 200 suất, 1800 người còn lại "hết hàng". Hot-row tạo đủ 2000 đơn. Nguyên nhân quan trọng nhất là cải tiến UPDATE chạy ngay, trước INSERT, nên hết deadlock do khóa S chuyển thành X.
+- **Trước:** chỉ 52 đơn flash sale và 50 đơn / 1 triệu suất hot-row.
+- **Sau:** flash sale bán đúng 200 suất, 1800 người còn lại hết hàng; Hot-row tạo đủ 2000 đơn. Nguyên nhân quan trọng nhất là cải tiến UPDATE chạy ngay trước INSERT, hết deadlock khi khóa S chuyển thành X.
 
 ```java
 // FoodService
@@ -284,8 +305,10 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
 ```
 
 - Code mới:
-  - FoodService.decrementStockIfAvailable() (Update và Set stock khi stock >= ?, hệ thống dừng đúng khi hết suất). UPDATE khóa X trên dòng món 1 lập tức, Giao dịch khác muốn UPDATE cùng dòng phải đứng chờ, nhưng không deadlock vì nó chưa giữ khóa nào trên dòng đó.
+  - FoodService.decrementStockIfAvailable() (Update và Set stock khi stock >= ?, hệ thống dừng đúng khi hết suất). 
   - OrderService.create() gọi theo thứ tự lockItemsForCheckout() -> reverseAll (chạy UPDATE) -> orders.save (INSERT) -> clearCart(). Transaction lấy khoá X trên món ngay từ đầu, khi INSERT thì kiểm tra khoá ngoại vào dòng nó đang giữ không phải chờ, Transaction khác chỉ xếp hàng ở UPDATE không giữ khoá nào, tránh vòng chờ (deadlock).
+
+#### Thông lượng
 
 ![alt text](image-1.png)
 
@@ -310,7 +333,7 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
   - Code mới: FoodRepository có điều kiện stockQuantity >= :quantity trong UPDATE. FoodService.reservedAll() nếu UPDATE trả về 0 dòng thì ném lỗi INSUFFICIENT_STOCK và dừng ngay.
 
 
-- Tác dụng của Hàng đợi Producer-Consumer (checkoutQueue): Flash sale có hàng đợi nhanh hơn. 
+- **Tác dụng của Hàng đợi Producer-Consumer (checkoutQueue)**: Flash sale có hàng đợi nhanh hơn. 
   - Flash Sale: Không Queue, 50 giao dịch chen nhau chờ khoá cho món 1. Có Queue, 8 giao dịch chạy cùng lúc, ít chen lấn nên 1800 request hết hàng được phản hồi nhanh hơn.
   - Hot-row: Có hàng đợi chậm hơn phần nhỏ, vì mọi đơn phải đi lần lượt qua dòng món 1.
   - Code cũ: OrderController.create() gọi thẳng orderService.create(...).
@@ -318,6 +341,7 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
   <br> OrderController gọi checkOut.submit(...), application.yml enable hàng đợi và workers: 8.
   <br> CheckoutQueue: Tạo 8 thread worker -> Đưa request vào hàng đợi (queue.offer(command)) -> command.result.get(...) thread nhận request đứng chờ kết quả -> 1 trong 8 worker lấy request ra theo thứ tự FIFO - queue.take() -> result.complete(...) báo kết quả và đánh thức thread đang chờ -> OrderService.create().
 
+#### Kết quả p95
 
 ![alt text](image-5.png)
 
@@ -331,33 +355,28 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
 
 ### 6.3. Hiệu năng đọc (menu, tìm kiếm, cache)
 
-## 1. Kết quả
+#### 6.3.0. Kết quả
 
-![Biểu đồ P95 của bốn route đọc: before, after tắt cache, after bật cache](images/nguoi2-p95.png)
+- Kaggle 4 CPU, 5000 món, 50 VU, 3 vòng mỗi biến thể, lấy median.
+- Ba biến thể: jar before; jar after với cache tắt; jar after với cache bật.
+- Nguồn số liệu P95: `read_only_ab_results.csv` trong notebook Kaggle.
+- Kịch bản đọc dữ liệu và đăng nhập: Tạo sẵn 2.000 đơn, Đọc: 50 người dùng cùng lúc, 1.000 lượt. Mỗi lượt gọi 4 route (thực đơn; thực đơn phân trang 50 món; tìm kiếm "pho"; danh sách đơn 100 dòng). Đo riêng request đầu tiên khi cache còn trống và 1 request có ETag. Đăng nhập 20 người cùng lúc, 100 lượt để quan sát bulkhead.
 
-| P95 (ms) | Before | After, cache OFF | After, cache ON | Giảm so với before |
-|---|---:|---:|---:|---:|
-| Menu | 4 118 | 3 707 | 1 355 | 67% |
-| Menu pagination | 4 120 | 3 284 | 992 | 76% |
-| Tìm kiếm | 3 632 | 2 508 | 857 | 76% |
-| Danh sách đơn | 4 186 | 2 417 | 1 349 | 68% |
-
-Cách đọc:
+![alt text](nguoi2-p95.png)
+<br>
 
 - **before → cache OFF:** phần giảm nhờ các thay đổi khác ngoài cache (pagination, FULLTEXT, N+1).
 - **cache OFF → cache ON:** phần giảm nhờ cache, vì hai lần này chạy cùng một jar.
-- Jar after gồm cả công việc của các bạn khác trong nhóm, nên mức giảm so với before không chỉ là của phần này.
+- Jar after gồm cả các đóng góp cải tiến khác ngoài Hiệu năng Đọc.
 
-## 2. Các phần đã làm
-
-### 2.1. Cache cho menu và tìm kiếm (Decorator)
+#### 6.3.1. Cache cho menu và tìm kiếm (Decorator)
 
 **Vấn đề:** menu gần như không đổi, nhưng mỗi request đều query MySQL.
 
 **Cách làm:** `CachedFoodService` bọc ngoài `FoodService`, cả hai cùng implement `FoodCatalog`. Cache hit thì trả luôn, cache miss thì gọi `FoodService` rồi lưu lại. `FoodService` không phải biết gì về cache.
 
 ```java
-// service/CachedFoodService.java, dòng 47
+// service/CachedFoodService.java 47
 return lists.get(new ListKey(null, categoryId, paging), k -> delegate.getActiveFoods(categoryId, paging));
 ```
 
@@ -366,14 +385,14 @@ return lists.get(new ListKey(null, categoryId, paging), k -> delegate.getActiveF
 
 **Kết quả:** khi bật cache, P95 của menu giảm thêm 63% (3 707 → 1 355 ms).
 
-### 2.2. Xóa cache đúng lúc (Observer)
+#### 6.3.2. Xóa cache đúng lúc (Observer)
 
 **Vấn đề:** cache nhanh nhưng không được trả giá hoặc tồn kho cũ.
 
 **Cách làm:** khi món hoặc tồn kho thay đổi, `FoodService` publish `FoodUpdatedEvent`. `CachedFoodService` nghe event và invalidate cache.
 
 ```java
-// service/CachedFoodService.java, dòng 77–80
+// service/CachedFoodService.java 77–80
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
 public void onFoodUpdated(FoodUpdatedEvent event) {
     lists.invalidateAll();
@@ -381,9 +400,9 @@ public void onFoodUpdated(FoodUpdatedEvent event) {
 }
 ```
 
-`AFTER_COMMIT` nghĩa là chỉ xóa sau khi dữ liệu đã lưu thật. Nếu xóa trước, một request chen vào có thể cache lại bản cũ.
+`AFTER_COMMIT`: chỉ xóa sau khi dữ liệu đã lưu thật. Nếu xóa trước, một request chen vào có thể cache lại bản cũ.
 
-### 2.3. Pagination
+#### 6.3.3. Phân trang (Pagination)
 
 **Vấn đề:** script k6 gọi `?page=0&size=50`, nhưng bản cũ bỏ qua hai tham số này và trả đủ 5000 món.
 
@@ -393,7 +412,7 @@ public void onFoodUpdated(FoodUpdatedEvent event) {
 
 **Giới hạn:** đang cắt trang in-memory sau khi query, nên giảm kích thước response chứ chưa giảm việc của MySQL.
 
-### 2.4. Tìm kiếm bằng FULLTEXT
+#### 6.3.4. Tìm kiếm bằng FULLTEXT
 
 **Vấn đề:** `LIKE '%pho%'` có dấu `%` ở đầu nên index thông thường không dùng được.
 
@@ -408,7 +427,7 @@ List<Food> found = term.length() >= FULLTEXT_MIN_LENGTH
 
 **Kết quả:** tắt cache giảm 31% (3 632 → 2 508 ms), bật cache còn 857 ms. Script k6 tìm lặp lại từ khóa `pho` nên cache hit rất cao; với từ khóa mới, mức giảm sẽ gần cột cache OFF hơn.
 
-### 2.5. Sửa N+1 ở danh sách đơn
+#### 6.3.5. Sửa N+1 ở danh sách đơn và ETag.
 
 **Vấn đề:** `items` được lazy load, nên mỗi đơn lại thêm một query lấy món.
 
@@ -420,30 +439,41 @@ List<Food> found = term.length() >= FULLTEXT_MIN_LENGTH
 @BatchSize(size = 100)
 ```
 
-![Số query khi lấy 5 đơn giảm từ 7 xuống 3; request có ETag trả 304 thay vì 200](images/nguoi2-query-etag.png)
-
-**Kết quả:** 5 đơn giảm từ 7 query xuống 3 query (test `OrderIntegrationTest.orderListLoadsItemsOfTheWholePageInOneQuery`). P95 giảm 42% ngay khi tắt cache (4 186 → 2 417 ms).
-
-Route này không có cache. Nó vẫn nhanh thêm khi bật cache (2 417 → 1 349 ms) vì k6 gửi 4 request cùng lúc: ba request kia nhẹ đi nên request này ít phải tranh tài nguyên hơn.
-
-`Order.java` là file của Người 3, cần báo cho bạn đó biết.
-
-### 2.6. ETag và 304 Not Modified
-
-Server tính hash của nội dung trả về làm ETag (`FoodController.java`, quanh dòng 75). Trình duyệt hỏi lại kèm ETag, nếu dữ liệu chưa đổi thì server chỉ trả `304`, không gửi lại body.
-
-Trong lần chạy Kaggle của nhóm, `200` mất khoảng 120 ms và `304` mất khoảng 80 ms (một request lẻ, không phải P95).
-
-## 3. Cách đo
-
-- Kaggle 4 CPU, 5000 món, 50 VU, 3 vòng mỗi biến thể, lấy median.
-- Ba biến thể: jar before; jar after với cache tắt; jar after với cache bật.
-- Nguồn số liệu P95: `read_only_ab_results.csv` trong notebook Kaggle.
+![alt text](nguoi2-query-etag.png)
 
 
----
+**Kết quả:** (test `OrderIntegrationTest.orderListLoadsItemsOfTheWholePageInOneQuery`). P95 giảm 42% ngay khi tắt cache (4 186 → 2 417 ms).
 
-## 7. Tài liệu kỹ thuật chi tiết
+### 6.4. Kiểm thử tải Đăng nhập và sự cố hệ thống.
+
+- Chạy trên một database riêng byteme_resilience, mỗi cấu hình 3 vòng.
+
+#### Circuit Breaker lượt thứ 4 nhanh hơn
+
+![alt text](image-6.png)
+
+- So sánh 2 pha, cùng thời gian chờ kết nối DB là 800 ms;
+- Code cũ: var found = repository.findCredentialByEmail(email);
+- Code mới: return breaker.executeSupplier(() -> accounts.findCredentialByEmail(email));
+
+#### Bulkhead: MySQL chạy login liên tục
+
+![alt text](image-7.png)
+
+- Code cũ: var result = login.login(new LoginCommand(email, request.password()));
+- Code mới: return bulkhead.executeSupplier(() -> loginService.login(command));
+
+### Nginx dừng 1 backend
+
+![alt text](image-9.png)
+
+- So sánh 1 backend với 2 backend phía sau Nginx; 20 lượt GET /api/foods mỗi vòng.
+- Code mới: 
+proxy_next_upstream error timeout http_502 http_504;
+proxy_next_upstream_tries 2;
+
+
+## 7. Tài liệu kỹ thuật tham khảo
 
 | Tài liệu | Đường dẫn | Nội dung chính |
 | :--- | :--- | :--- |
