@@ -8,6 +8,8 @@ Backend REST API đặt món cho nhà hàng phục vụ một cơ sở duy nhấ
   - Đặc tả OpenAPI 3.0: http://localhost:8080/openapi.yaml
 - **Tài liệu thiết kế chi tiết:** Xem thư mục [docs/](docs/).
 
+- **Vấn đề đặt ra sau Phase 1:** Phase 1 có được 1 ứng dụng đặt món cho một nhà hàng, chạy đúng chức năng với 18 use case khi số người dùng vừa phải, mà chưa tính đến tải lớn và sự cố (khi loading Test, các vấn đề về chính xác dữ liệu và chịu tải, deadlock xuất hiện). Phase 2 không thêm use case và giải quyết 3 bài toán chính gồm: chịu tải, giữ dữ liệu đúng, và vẫn chạy được khi có sự cố.
+
 ---
 
 ## 1. Tính năng chính
@@ -351,6 +353,11 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
   - Code mới p95 cao hơn do phục vụ thật thay vì phần lớn báo lỗi, tạo ra việc xếp hàng (UPDATE tại FoodRepository.decrementStockIfAvailable() như trên). Hàm OrderService.create() có @Transactional, khoá X được giữ và save(), clearCart() tới khi commit. Khi kho hết, ném Insufficient_Stock và 1800 người đến sau không phải chờ lâu.
 
 - Hot-row: cả 2000 request đều là đơn thật và phải đi lần lượt qua cùng một dòng món nên thời gian p95 cao hơn so với flash-sale 1800 request phản hồi hết hàng.
+
+#### Refactor: tổ chức code đơn hàng nhỏ gọn
+- Trạng thái đơn chuyển (OrderState).
+- Luật theo loại đơn tại chỗ, giao hàng (OrderTypePolicy).
+- Thêm Factory để tạo đơn.
 
 
 ### 6.3. Hiệu năng đọc (menu, tìm kiếm, cache)
