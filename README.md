@@ -1,6 +1,18 @@
-# ByteMe — Hệ thống Đặt đồ ăn (Restaurant Ordering Backend)
+# ByteMe — Hệ thống Đặt đồ ăn 
+# (Restaurant Ordering Backend)
 
-Backend REST API đặt món cho nhà hàng phục vụ một cơ sở duy nhất, hỗ trợ ăn tại chỗ (`DINE_IN`) và giao hàng tận nơi (`DELIVERY`).
+- **Nhóm Phase 2: Nhóm 3, Ca 3 - INT3105_5**
+
+| Sinh viên | MSV | Vai trò |
+| --- | --- |
+| Cao Vũ Nhật Triều | 23021740 | Cải tiến cho Đặt mua món ăn (Order, Checkout) |
+| Đặng Hoàng Sơn | 20321680 | Kiến trúc, giám sát chung và Kiểm thử tải Kaggle |
+| Trần Trung Hậu | 23020061 | Cải tiến Hiệu năng đọc (menu, tìm kiếm, cache) |
+| Phan Bá Thọ | 23020163 | Cải tiến Đăng nhập và xử lý sự cố hệ thống |
+
+## 0. Tổng Quan
+
+- Backend REST API đặt món cho nhà hàng phục vụ một cơ sở duy nhất, hỗ trợ ăn tại chỗ (`DINE_IN`) và giao hàng tận nơi (`DELIVERY`).
 
 - **Ngôn ngữ & Nền tảng:** Java 21, Spring Boot 3.5.16, MySQL 8.4, Spring Data JPA, Spring Security (JWT RS256).
 - **Tài liệu API:**
