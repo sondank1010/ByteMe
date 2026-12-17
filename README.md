@@ -279,7 +279,7 @@ Client không gửi danh sách món hay đơn giá; hệ thống tự đọc t�
 
 #### Tạo đơn
 
-![alt text](image.png)
+![Số đơn tạo thành công trong hai kịch bản flash sale và hot-row](docs/readme-images/image.png)
 
 - **Trước:** chỉ 52 đơn flash sale và 50 đơn / 1 triệu suất hot-row.
 - **Sau:** flash sale bán đúng 200 suất, 1800 người còn lại hết hàng; Hot-row tạo đủ 2000 đơn. Nguyên nhân quan trọng nhất là cải tiến UPDATE chạy ngay trước INSERT, hết deadlock khi khóa S chuyển thành X.
@@ -312,11 +312,11 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
 
 #### Thông lượng
 
-![alt text](image-1.png)
+![Thông lượng xử lý đơn theo từng cấu hình checkout](docs/readme-images/image-1.png)
 
 - Hot-row (Bán đủ hàng) giảm mạnh: code cũ tổng thông lượng cao hơn nhưng làm được ít việc hơn, chủ yếu thông lượng cao là do phản hồi phần lớn deadlock (Code cũ chỉ tạo được ~ 50 đơn, code hiện tại tạo đủ.)
 
-![alt text](image-3.png)
+![Số đơn thành công, lượt hết hàng và lỗi khóa theo từng kịch bản](docs/readme-images/image-3.png)
 
 - Nguyên nhân:
   - Code cũ: 
@@ -345,7 +345,7 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
 
 #### Kết quả p95
 
-![alt text](image-5.png)
+![Độ trễ P95 của các yêu cầu đặt hàng](docs/readme-images/image-5.png)
 
 - Flash Sale. 
   - Code cũ có p95 như nhau cả flash-sale và hot-row (deadlock quyết định). Nguyên nhân deadlock tương tự do INSERT trước UPDATE như trên.
@@ -369,7 +369,7 @@ new TreeMap<>(quantities).forEach((id, quantity) -> {
 - Nguồn số liệu P95: `read_only_ab_results.csv` trong notebook Kaggle.
 - Kịch bản đọc dữ liệu và đăng nhập: Tạo sẵn 2.000 đơn, Đọc: 50 người dùng cùng lúc, 1.000 lượt. Mỗi lượt gọi 4 route (thực đơn; thực đơn phân trang 50 món; tìm kiếm "pho"; danh sách đơn 100 dòng). Đo riêng request đầu tiên khi cache còn trống và 1 request có ETag. Đăng nhập 20 người cùng lúc, 100 lượt để quan sát bulkhead.
 
-![alt text](nguoi2-p95.png)
+![P95 các API đọc trước cải tiến, khi tắt cache và khi bật cache](docs/readme-images/nguoi2-p95.png)
 <br>
 
 - **before → cache OFF:** phần giảm nhờ các thay đổi khác ngoài cache (pagination, FULLTEXT, N+1).
@@ -446,39 +446,74 @@ List<Food> found = term.length() >= FULLTEXT_MIN_LENGTH
 @BatchSize(size = 100)
 ```
 
-![alt text](nguoi2-query-etag.png)
+![Số truy vấn lấy danh sách đơn và kết quả kiểm tra ETag](docs/readme-images/nguoi2-query-etag.png)
 
 
 **Kết quả:** (test `OrderIntegrationTest.orderListLoadsItemsOfTheWholePageInOneQuery`). P95 giảm 42% ngay khi tắt cache (4 186 → 2 417 ms).
 
-### 6.4. Kiểm thử tải Đăng nhập và sự cố hệ thống.
+### 6.4. Kiểm thử tải đăng nhập và khả năng phục vụ khi có sự cố
 
-- Chạy trên một database riêng byteme_resilience, mỗi cấu hình 3 vòng.
+[Notebook Kaggle](https://www.kaggle.com/code/phanbth/sondank14120901e0d676) chạy 3 vòng cho mỗi cấu hình. Hai kịch bản dừng MySQL và dừng backend dùng cơ sở dữ liệu riêng `byteme_resilience`.
 
-#### Circuit Breaker lượt 4 nhanh hơn
+#### 6.4.1. Trả lỗi sớm khi MySQL mất kết nối (Circuit Breaker)
 
-![alt text](image-6.png)
+![Thời gian trả lỗi của 6 lượt đăng nhập liên tiếp khi MySQL dừng](docs/readme-images/image-6.png)
 
-- So sánh 2 pha, cùng thời gian chờ kết nối DB là 800 ms;
-- Code cũ: var found = repository.findCredentialByEmail(email);
-- Code mới: return breaker.executeSupplier(() -> accounts.findCredentialByEmail(email));
+**Kết quả** — Khi dừng MySQL, cả hai bản đều mất khoảng 800 ms để báo lỗi ở 3 lượt đăng nhập đầu. Đến lượt thứ 4, thời gian trả lỗi trung vị giảm từ **815,4 ms xuống 15,9 ms**. Sau khi bật lại MySQL, cả 6 lượt kiểm tra ở pha 2 đều đăng nhập thành công mà không cần khởi động lại backend.
 
-#### Bulkhead: login cùng lúc
+**Vấn đề** — `LoginService` gọi thẳng repository ở mỗi lượt đăng nhập. Khi MySQL ngừng hoạt động, từng lượt vẫn phải chờ lấy kết nối. Cả hai bản cùng đặt thời gian chờ là 800 ms trong bài đo.
 
-![alt text](image-7.png)
+```java
+// Code cũ trong LoginService
+var found = repository.findCredentialByEmail(email);
 
-- Code cũ: var result = login.login(new LoginCommand(email, request.password()));
-- Code mới: return bulkhead.executeSupplier(() -> loginService.login(command));
+// Code mới trong CircuitBreakingLoginLookup
+return breaker.executeSupplier(() -> accounts.findCredentialByEmail(email));
+```
 
-### Nginx dừng 1 backend
+**Cách làm** — [CircuitBreakingLoginLookup](src/main/java/org/example/platform/security/CircuitBreakingLoginLookup.java#L31) bọc riêng bước tra tài khoản. Sau 3 lỗi kết nối liên tiếp, mạch mở và các lượt tiếp theo nhận `503 LOGIN_UNAVAILABLE` ngay, bỏ qua truy vấn. Sau 10 giây, mạch cho phép một lượt thử lại. Nếu truy vấn thành công, mạch đóng và hệ thống xử lý đăng nhập như bình thường.
 
-![alt text](image-9.png)
+#### 6.4.2. Giới hạn số lượt đăng nhập xử lý đồng thời (Bulkhead)
 
-- So sánh 1 backend với 2 backend phía sau Nginx; 20 lượt GET /api/foods mỗi vòng.
-- Code mới: 
+![Kết quả 100 lượt đăng nhập với 20 người dùng ảo ở mỗi pha](docs/readme-images/image-7.png)
+
+**Kết quả** — Với 20 người dùng ảo gửi tổng cộng 100 yêu cầu mỗi vòng, pha 1 đăng nhập thành công **100/100 lượt**. Ở pha 2, cả 3 vòng đều có **6 lượt thành công và 94 lượt nhận HTTP 503**.
+
+**Vấn đề** — Trước đây, luồng HTTP của Tomcat phải chờ `LoginService` tra tài khoản và xác minh mật khẩu bằng BCrypt. Khi nhiều người cùng đăng nhập, các API khác có thể thiếu luồng xử lý.
+
+```java
+// Code cũ trong AuthController
+var result = login.login(new LoginCommand(email, request.password()));
+
+// Code mới trong LoginBulkhead
+return bulkhead.executeSupplier(() -> loginService.login(command));
+```
+
+**Cách làm** — [AuthController](src/main/java/org/example/controller/AuthController.java#L31) trả về `CompletionStage` để Tomcat có thể phục vụ yêu cầu khác trong lúc chờ. [LoginBulkhead](src/main/java/org/example/platform/security/LoginBulkhead.java#L22) dùng nhóm luồng riêng cho mỗi backend, mặc định **2 lượt chạy và 4 lượt chờ**. Khi hết chỗ, API trả `503 LOGIN_BUSY` kèm `Retry-After: 1`.
+
+**Giới hạn** — P95 chung giảm từ 927 xuống 278 ms vì tính cả các lượt bị từ chối sớm. Tỷ lệ từ chối 94% cho thấy cấu hình này quá chặt với tải thử. Bài đo chạy riêng tải đọc và đăng nhập nên chưa xác định được mức ảnh hưởng đến các API khác.
+
+#### 6.4.3. Duy trì truy cập thực đơn khi một backend dừng (Nginx)
+
+![Tỷ lệ lỗi khi đọc thực đơn trước, trong và sau khi dừng một backend](docs/readme-images/image-9.png)
+
+**Kết quả** — Giữ nguyên Nginx và JAR pha 2, chỉ thay đổi số backend. Mỗi vòng gửi 20 lượt `GET /api/foods` ở từng giai đoạn. Tổng số lượt lỗi qua 3 vòng như sau.
+
+| Cấu hình | Trước khi dừng | Trong lúc dừng | Sau khi dừng | Trong và sau khi dừng |
+|---|---:|---:|---:|---:|
+| Nginx + 1 backend | 0/60 | 45/60 | 60/60 | **105/120** |
+| Nginx + 2 backend | 0/60 | 0/60 | 0/60 | **0/120** |
+
+**Vấn đề** — Ở pha 1, client gọi trực tiếp một backend duy nhất. Khi tiến trình này dừng, khách không thể xem thực đơn.
+
+**Cách làm** — [compose.scale.yaml](compose.scale.yaml#L5) chạy 2 backend sau Nginx. Khi kết nối lỗi, quá thời gian chờ hoặc nhận HTTP 502/504, [Nginx](deploy/nginx/byteme.conf#L23) có thể gửi lại yêu cầu đọc sang backend còn lại, tối đa 2 lần tính cả lần đầu.
+
+```nginx
 proxy_next_upstream error timeout http_502 http_504;
 proxy_next_upstream_tries 2;
+```
 
+Trên Kaggle, hai backend chạy trên hai cổng của cùng một máy. Cột `Upstream` trong `nginx_failover_results.csv` ghi nhận **5 lượt** Nginx thử cổng `18101` rồi chuyển sang `18102` và trả HTTP 200.
 
 ## 7. Tài liệu kỹ thuật tham khảo
 
