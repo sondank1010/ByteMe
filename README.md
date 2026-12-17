@@ -5,7 +5,7 @@
 | Sinh viên | MSV | Vai trò |
 | --- | --- | --- |
 | Cao Vũ Nhật Triều | 23021740 | Cải tiến cho Đặt mua món ăn (Order, Checkout) |
-| Đặng Hoàng Sơn | 20321680 | Kiến trúc, giám sát chung và Kiểm thử tải Kaggle |
+| Đặng Hoàng Sơn | 23021680 | Kiến trúc, giám sát chung và Kiểm thử tải Kaggle |
 | Trần Trung Hậu | 23020061 | Cải tiến Hiệu năng đọc (menu, tìm kiếm, cache) |
 | Phan Bá Thọ | 23020163 | Cải tiến Đăng nhập và xử lý sự cố hệ thống |
 
