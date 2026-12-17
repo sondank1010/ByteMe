@@ -1,10 +1,9 @@
-# ByteMe — Hệ thống Đặt đồ ăn 
-# (Restaurant Ordering Backend)
+# ByteMe — Hệ thống Đặt đồ ăn (Restaurant Ordering Backend)
 
 - **Nhóm Phase 2: Nhóm 3, Ca 3 - INT3105_5**
 
 | Sinh viên | MSV | Vai trò |
-| --- | --- |
+| --- | --- | --- |
 | Cao Vũ Nhật Triều | 23021740 | Cải tiến cho Đặt mua món ăn (Order, Checkout) |
 | Đặng Hoàng Sơn | 20321680 | Kiến trúc, giám sát chung và Kiểm thử tải Kaggle |
 | Trần Trung Hậu | 23020061 | Cải tiến Hiệu năng đọc (menu, tìm kiếm, cache) |
